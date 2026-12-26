@@ -252,7 +252,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
       { id: 'root', label: t(ROOT_NAME), icon: UI.root, space: places.root?.space, location: { kind: 'folder', path: '/' } },
       ...places.drives.map(drive => ({ id: 'drive', label: drive.label, icon: drive.removable || /^(vfat|exfat)$/.test(drive.fsType) ? UI.usb : UI.drive, space: drive.space, removable: drive.removable, location: { kind: 'folder', path: drive.path } })),
       ...(places.offers || []).map(offer => ({ id: 'offer', label: offer.label || t('{size} drive', { size: M.formatSize(offer.size) }), icon: offer.removable || /^(vfat|exfat)$/.test(offer.fsType) ? UI.usb : UI.drive,
-        device: offer.device, removable: offer.removable, size: offer.size, location: { kind: 'unmounted', path: offer.device } })),
+        device: offer.device, removable: offer.removable, encrypted: offer.encrypted || null, size: offer.size, location: { kind: 'unmounted', path: offer.device } })),
     ];
     for (const row of rows) {
       const line = document.createElement('div');
@@ -265,8 +265,13 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
         button.className = 'files-place';
         button.innerHTML = `${row.icon}<span class="files-drive-text"><span class="files-drive-name"></span><span class="files-drive-free"></span></span>`;
         button.querySelector('.files-drive-name').textContent = row.label;
-        button.querySelector('.files-drive-free').textContent = t('{size} · not mounted', { size: M.formatSize(row.size) });
-        button.title = t('{device}: click to mount', { device: row.device });
+        const locked = row.encrypted === 'bitlocker';
+        button.querySelector('.files-drive-free').textContent = locked
+          ? t('{size} · BitLocker · not mounted', { size: M.formatSize(row.size) })
+          : t('{size} · not mounted', { size: M.formatSize(row.size) });
+        button.title = locked
+          ? t('{device}: click to unlock (asks for the BitLocker password) and mount', { device: row.device })
+          : t('{device}: click to mount', { device: row.device });
         button._place = row;
         button.addEventListener('click', () => void mountDrive(row));
         button.addEventListener('contextmenu', event => { event.preventDefault(); placeMenu(row, event); });
@@ -337,14 +342,31 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     }
     await loadPlaces();
   }
-  /** A drive that isn't mounted, mounted (udisks, as you), then opened here. */
+  /** A drive that isn't mounted, mounted (udisks, as you), then opened here. A locked BitLocker volume asks
+   *  for its password or recovery key first; the main process unlocks it and mounts the cleartext device. */
   async function mountDrive(row) {
+    let password = null;
+    if (row.encrypted === 'bitlocker') {
+      const answer = await dialog({
+        title: t('Unlock “{label}”', { label: row.label }),
+        text: 'Enter the BitLocker password or recovery key. An administrator may also be asked to allow an internal disk.',
+        input: { type: 'password', label: 'BitLocker password or recovery key' },
+        buttons: [{ id: 'cancel', label: 'Cancel' }, { id: 'unlock', label: 'Unlock and mount', primary: true }],
+      });
+      if (answer?.id !== 'unlock') return;
+      password = answer.value;
+      if (!password) { notice('Enter the BitLocker password or recovery key'); return; }
+    }
     notice(t('Mounting “{label}”…', { label: row.label }));
     let mounted;
     try {
-      mounted = await api.mount(row.device);
+      mounted = await api.mount(row.device, password);
     } catch (error) {
-      notice(error.code === 'EACCES' ? t('“{label}” needs an administrator to mount (an internal disk): in a Terminal, udisksctl mount -b {device} asks for the password', { label: row.label, device: row.device })
+      notice(error.code === 'EACCES'
+        ? (row.encrypted === 'bitlocker'
+          ? t('“{label}” needs an administrator to unlock or mount (an internal disk): in a Terminal, run udisksctl unlock -b {device} and mount the cleartext device it prints', { label: row.label, device: row.device })
+          : t('“{label}” needs an administrator to mount (an internal disk): in a Terminal, udisksctl mount -b {device} asks for the password', { label: row.label, device: row.device }))
+        : error.code === 'EAUTH' ? t('“{label}” wasn’t unlocked: the BitLocker password or recovery key wasn’t accepted', { label: row.label })
         : error.code === 'ENOTSUP' ? 'Mounting needs udisks2 (pacman -S udisks2)'
         : error.code === 'EINVAL' ? t('“{label}” can’t be mounted from here (gone, or mounted already)', { label: row.label }) : errorText(error.code));
       await loadPlaces();
@@ -1240,9 +1262,10 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
       let field = null;
       if (input) {
         field = document.createElement('input');
-        field.type = 'text';
+        field.type = input.type === 'password' ? 'password' : 'text';
         field.value = input.value || '';
         field.spellcheck = false;
+        if (input.type === 'password') field.autocomplete = 'off';
         field.setAttribute('aria-label', t(input.label || title));
         box.append(field);
       }
@@ -2322,7 +2345,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     gotIndex(status);
   }
   function placeMenu(place, event) {
-    if (place.id === 'offer') { openMenuAt(event, [row('Mount', UI.drive, () => mountDrive(place))], { className: 'files-menu' }); return; }
+    if (place.id === 'offer') { openMenuAt(event, [row(place.encrypted === 'bitlocker' ? 'Unlock and mount' : 'Mount', UI.drive, () => mountDrive(place))], { className: 'files-menu' }); return; }
     const rows = [
       row('Open', UI.open, () => go(active, place.location)),
       row('Open in new tab', UI.tab, () => openTab(place.location)),
