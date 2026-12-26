@@ -457,6 +457,15 @@ export const CATALOGS = Object.freeze({
     'choose a folder': 'bir klasör seçmek',
     'open files': 'dosyaları açmak',
     'open a file': 'bir dosyayı açmak',
+    'BitLocker password or recovery key': 'BitLocker parolası veya kurtarma anahtarı',
+    'Enter the BitLocker password or recovery key': 'BitLocker parolasını veya kurtarma anahtarını girin',
+    'Enter the BitLocker password or recovery key. An administrator may also be asked to allow an internal disk.': 'BitLocker parolasını veya kurtarma anahtarını girin. Dahili bir disk için yönetici izni de istenebilir.',
+    'Unlock “{label}”': '“{label}” kilidini aç',
+    'Unlock and mount': 'Kilidini aç ve bağla',
+    '{size} · BitLocker · not mounted': '{size} · BitLocker · bağlı değil',
+    '{device}: click to unlock (asks for the BitLocker password) and mount': '{device}: kilidini açmak (BitLocker parolasını sorar) ve bağlamak için tıklayın',
+    '“{label}” needs an administrator to unlock or mount (an internal disk): in a Terminal, run udisksctl unlock -b {device} and mount the cleartext device it prints': '“{label}” kilidini açmak veya bağlamak için yönetici gerekiyor (dahili disk): bir Terminalde udisksctl unlock -b {device} çalıştırın ve yazdırdığı şifresiz aygıtı bağlayın',
+    '“{label}” wasn’t unlocked: the BitLocker password or recovery key wasn’t accepted': '“{label}” kilidi açılmadı: BitLocker parolası veya kurtarma anahtarı kabul edilmedi',
   }),
 });
 
