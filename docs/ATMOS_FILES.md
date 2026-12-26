@@ -69,6 +69,14 @@ detached and with the user's environment (no Atmos terminal window needed).
 Only files on this computer can be opened; `gio open` hands documents,
 audio and videos to the registered app. Programs and scripts are never run.
 
+## Images and videos
+
+Double-clicking (or pressing Enter on) an image hands it to the desktop's
+default image application — Gwenview on KDE Plasma, for example — instead of
+the built-in viewer. Videos keep opening in Atmos Viewer. Space quick look,
+the preview panel and **Open with… → Atmos Viewer** still use the built-in
+viewer for images.
+
 ## Limits
 
 - Search finds names, not what's inside files.
