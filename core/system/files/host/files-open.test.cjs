@@ -16,8 +16,8 @@ test('gio info\'s content type is read strictly', () => {
   assert.equal(O.contentTypeOf(''), null);
 });
 
-test('never run: programs, launchers, AppImages, scripts, executables of no known type, and what isn\'t a file', () => {
-  for (const type of ['application/x-desktop', 'application/x-executable', 'application/x-pie-executable', 'application/vnd.appimage', 'application/x-ms-dos-executable', 'application/x-java-archive', 'application/vnd.flatpak.ref', 'application/x-something-executable']) {
+test('never run: programs, launchers, scripts, executables of no known type, and what isn\'t a file', () => {
+  for (const type of ['application/x-desktop', 'application/x-executable', 'application/x-pie-executable', 'application/x-ms-dos-executable', 'application/x-java-archive', 'application/vnd.flatpak.ref', 'application/x-something-executable']) {
     assert.deepEqual(O.openable(type, file()), { open: false, why: 'program' }, type);
   }
   for (const type of ['text/x-shellscript', 'application/x-shellscript', 'text/x-python3', 'application/x-perl', 'text/x-msdos-batch']) {
@@ -32,9 +32,64 @@ test('never run: programs, launchers, AppImages, scripts, executables of no know
   assert.deepEqual(O.openable('application/pdf', file()), { open: true });
 });
 
+test('AppImages are packages handed to a registered installer, never executed as programs by Files', () => {
+  for (const type of ['application/vnd.appimage', 'application/x-iso9660-appimage', 'application/x-appimage']) {
+    assert.deepEqual(O.openable(type, file()), { open: true }, type);
+    assert.deepEqual(O.openable(type, file(), hierarchy), { open: true }, `${type} even under x-executable`);
+  }
+});
+
+test('Open with on an AppImage lists its registered installer', async () => {
+  const execFile = (cmd, args, options, done) => done(null, args[0] === 'info'
+    ? '  standard::content-type: application/vnd.appimage\n'
+    : 'Default application for “application/vnd.appimage”: cachyos-pi.desktop\nRegistered applications:\n\tcachyos-pi.desktop\n');
+  const entryFor = id => ({ id, name: 'CachyOS Package Installer', file: `/usr/share/applications/${id}` });
+  const opener = O.createOpener({ execFile, spawn: () => { throw new Error('never'); }, env: {}, entryFor, hierarchy: () => hierarchy });
+  assert.deepEqual(await opener.appsFor('/home/me/game.AppImage', file()), {
+    type: 'application/vnd.appimage',
+    apps: [{ id: 'cachyos-pi.desktop', name: 'CachyOS Package Installer', default: true }],
+  });
+});
+
+test('gio info and gio mime are parsed in English whatever the user\'s locale; launched apps keep theirs', async () => {
+  const calls = [];
+  const userEnv = { PATH: '/usr/bin', LANG: 'tr_TR.UTF-8', LC_MESSAGES: 'tr_TR.UTF-8' };
+  const execFile = (cmd, args, options, done) => {
+    calls.push(['execFile', args[0], options.env]);
+    done(null, args[0] === 'info'
+      ? '  standard::content-type: image/png\n'
+      : 'Default application for “image/png”: imv-dir.desktop\nRegistered applications:\n\timv-dir.desktop\n');
+  };
+  const spawn = (cmd, args, options) => {
+    calls.push(['spawn', args[0], options.env]);
+    const child = new EventEmitter();
+    child.unref = () => {};
+    setImmediate(() => child.emit('exit', 0));
+    return child;
+  };
+  const entryFor = id => ({ id, name: id, file: `/usr/share/applications/${id}` });
+  const opener = O.createOpener({ execFile, spawn, env: userEnv, entryFor, hierarchy: () => hierarchy });
+  assert.deepEqual(await opener.appsFor('/home/me/p.png', file()), { type: 'image/png', apps: [{ id: 'imv-dir.desktop', name: 'imv-dir.desktop', default: true }] });
+  assert.deepEqual(await opener.openWith('/home/me/p.png', file(), 'imv-dir.desktop'), { ok: true, type: 'image/png' });
+  const parsed = calls.slice(0, 4);
+  assert.deepEqual(parsed.map(call => [call[0], call[1]]), [
+    ['execFile', 'info'], ['execFile', 'mime'], ['execFile', 'info'], ['execFile', 'mime'],
+  ]);
+  for (const call of parsed) {
+    assert.equal(call[2].LC_ALL, 'C');
+    assert.equal(call[2].LANG, 'tr_TR.UTF-8');
+  }
+  const launched = calls[4];
+  assert.equal(launched[0], 'spawn');
+  assert.equal(launched[1], 'launch');
+  assert.equal(launched[2].LC_ALL, undefined);
+  assert.equal(launched[2].LANG, 'tr_TR.UTF-8');
+});
+
 // shared-mime-info's files, as update-mime-database writes them (lines from /usr/share/mime).
 const SUBCLASSES = [
   'application/x-dosexec application/x-msdownload', 'application/x-msdownload application/x-executable',
+  'application/vnd.appimage application/x-executable', 'application/x-iso9660-appimage application/x-executable',
   'application/x-fishscript application/x-executable', 'application/x-fishscript text/plain',
   'application/x-shellscript application/x-executable', 'application/x-shellscript text/plain', 'application/x-csh application/x-shellscript',
   'text/jscript.encode application/x-executable', 'text/x-sagemath text/x-python', 'text/x-python application/x-executable',
