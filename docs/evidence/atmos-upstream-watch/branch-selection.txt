@@ -1,0 +1,22 @@
+--- origin/atmos-files var mı? (boş = henüz yok) ---
+--- kurulu özet (seçim) ---
+- Geliştirme dalı: origin/feat/atmos-files @ ed3d1e2 (fallback; origin/atmos-files henüz yok)
+- Tercih sırası: origin/atmos-files → origin/feat/atmos-files
+--- state seçim alanları ---
+{
+  "devBranch": "feat/atmos-files",
+  "fallback": true,
+  "preferredBranch": "atmos-files",
+  "candidates": [
+    "atmos-files",
+    "feat/atmos-files"
+  ],
+  "devSha": "ed3d1e2e0a4d165efc0b0fb3176907182c00d6b4"
+}
+--- kontrollü testler ---
+✔ open PR CI changes are detected without PR metadata changes and slurped check-run pages are flattened (656.584828ms)
+✔ watcher lock skips fresh incomplete and live old locks without breaking them and recovers stale locks (703.327569ms)
+✔ origin/atmos-files is preferred when it exists and feat/atmos-files is the fallback (1022.839531ms)
+ℹ tests 9
+ℹ pass 9
+ℹ fail 0

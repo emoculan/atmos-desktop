@@ -1,0 +1,9 @@
+Atmos upstream izleyici kuruldu:
+  $HOME/.local/bin/atmos-upstream-watch
+  $HOME/.config/systemd/user/atmos-upstream-watch.service
+  $HOME/.config/systemd/user/atmos-upstream-watch.timer
+Veri dizini: $HOME/.local/share/atmos-upstream-watch
+Etkinleştirmek için:
+  systemctl --user daemon-reload
+  systemctl --user enable --now atmos-upstream-watch.timer
+  atmos-upstream-watch run   # ilk baseline; güncelleme servisini tetiklemez

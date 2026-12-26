@@ -15,14 +15,22 @@ CURRENT_LINK="$DATA_DIR/current"
 VERSION_FILE="$DATA_DIR/VERSION"
 RUNNER_SRC="$DATA_DIR/files-standalone.js"
 LOG_FILE="$DATA_DIR/update.log"
-RELEASE_BASE="https://github.com/samsaraserenade/atmos-desktop/releases/download/desktop-latest"
+LOCK_FILE="$DATA_DIR/update.lock"
+RELEASE_BASE="${ATMOS_FILES_RELEASE_BASE:-https://github.com/samsaraserenade/atmos-desktop/releases/download/desktop-latest}"
+STAGE_DIR=""
+NEW_DIR=""
+TMP_LINK=""
+TMP_VERSION=""
+UPDATE_NOTIFY=0
+UPDATE_FAILURE=""
+UPDATE_FAILURE_LOGGED=0
 
 usage() {
   cat <<'EOF'
 Kullanım:
   atmos-files [klasör|file://URI]   Atmos Files penceresini açar (veya mevcut pencereye sekme ekler)
   atmos-files --select <dosya>      Dosyanın bulunduğu klasörü açıp o dosyayı seçer
-  atmos-files update [--notify]     GitHub desktop-latest sürümünü SHA-256 doğrulayarak günceller
+  atmos-files update [--notify]     İmzalı GitHub desktop-latest sürümünü SHA-256 ve aday testleriyle günceller
   atmos-files rollback              Bir önceki yedek sürüme geri döner
   atmos-files status                Yüklü sürüm, zamanlayıcı ve varsayılan dosya yöneticisi durumu
   atmos-files uninstall             Atmos Files kurulumunu ve zamanlayıcıyı kaldırır
@@ -36,40 +44,146 @@ notify_user() {
   fi
 }
 
+log_update() {
+  printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" | tee -a "$LOG_FILE"
+}
+
+log_update_err() {
+  printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" | tee -a "$LOG_FILE" >&2
+}
+
+fail_update() {
+  UPDATE_FAILURE="$1"
+  UPDATE_FAILURE_LOGGED=1
+  log_update_err "Güncelleme başarısız: $1"
+  exit 1
+}
+
+on_update_exit() {
+  local rc=$?
+  if [[ -n "${STAGE_DIR:-}" && -d "$STAGE_DIR" ]]; then
+    rm -rf "$STAGE_DIR" || true
+  fi
+  if [[ -n "${TMP_LINK:-}" ]]; then
+    rm -f "$TMP_LINK" || true
+  fi
+  if [[ -n "${TMP_VERSION:-}" ]]; then
+    rm -f "$TMP_VERSION" || true
+  fi
+  if [[ "$rc" -ne 0 && -n "${NEW_DIR:-}" && -d "$NEW_DIR" ]]; then
+    rm -rf "$NEW_DIR" || true
+  fi
+  if [[ "$rc" -ne 0 ]]; then
+    if [[ "${UPDATE_FAILURE_LOGGED:-0}" -ne 1 ]]; then
+      UPDATE_FAILURE="${UPDATE_FAILURE:-beklenmeyen hata (kod $rc)}"
+      log_update_err "Güncelleme başarısız: $UPDATE_FAILURE" || true
+    fi
+    if [[ "${UPDATE_NOTIFY:-0}" -eq 1 ]]; then
+      notify_user "Atmos Files güncellenemedi" "${UPDATE_FAILURE:-Güncelleme başarısız}"
+    fi
+  fi
+}
+
+# Atomically replace a symlink by creating a uniquely named temporary link and
+# renaming it over the destination. The old link stays valid until the rename.
+atomic_symlink() {
+  local target="$1" link="$2" tmp
+  tmp="$(mktemp -u "$DATA_DIR/.link.XXXXXX")" || return 1
+  TMP_LINK="$tmp"
+  if ! ln -s "$target" "$tmp"; then
+    rm -f "$tmp" || true
+    TMP_LINK=""
+    return 1
+  fi
+  if ! mv -Tf "$tmp" "$link"; then
+    rm -f "$tmp" || true
+    TMP_LINK=""
+    return 1
+  fi
+  TMP_LINK=""
+}
+
+# Atomically replace VERSION using a unique temporary file in the same folder.
+atomic_write_version() {
+  local value="$1" tmp
+  tmp="$(mktemp "$DATA_DIR/.VERSION.XXXXXX")" || return 1
+  TMP_VERSION="$tmp"
+  if ! printf '%s\n' "$value" > "$tmp"; then
+    rm -f "$tmp" || true
+    TMP_VERSION=""
+    return 1
+  fi
+  if ! chmod 0644 "$tmp"; then
+    rm -f "$tmp" || true
+    TMP_VERSION=""
+    return 1
+  fi
+  if ! mv -f "$tmp" "$VERSION_FILE"; then
+    rm -f "$tmp" || true
+    TMP_VERSION=""
+    return 1
+  fi
+  TMP_VERSION=""
+}
+
+restore_current_link() {
+  local old_target="$1"
+  if [[ -n "$old_target" ]]; then
+    atomic_symlink "$old_target" "$CURRENT_LINK"
+  else
+    rm -f "$CURRENT_LINK"
+  fi
+}
+
+restore_version_file() {
+  local existed="$1" value="$2"
+  if [[ "$existed" -eq 1 ]]; then
+    atomic_write_version "$value"
+  else
+    rm -f "$VERSION_FILE"
+  fi
+}
+
 patch_extracted_tree() {
   local root="$1"
+  local expected_version="$2"
   local app_dir="$root/resources/app"
-  [[ -f "$app_dir/package.json" && -d "$app_dir/core/system/files" ]] || {
-    printf 'Hata: Beklenen Atmos Files yapısı bulunamadı (%s)\n' "$app_dir" >&2
+  if [[ ! -f "$app_dir/package.json" || ! -d "$app_dir/core/system/files" ]]; then
+    log_update_err "Hata: Beklenen Atmos Files yapısı bulunamadı ($app_dir)"
     return 1
-  }
+  fi
   cp -f "$RUNNER_SRC" "$app_dir/core/files-standalone.js"
-  if [[ -f "$DATA_DIR/patch-files-app.py" ]]; then
-    python3 "$DATA_DIR/patch-files-app.py" "$app_dir/core/system/files/files-app.js"
-    node --check "$app_dir/core/system/files/files-app.js"
-  fi
   if [[ -f "$DATA_DIR/patch-files-open.py" ]]; then
-    python3 "$DATA_DIR/patch-files-open.py" "$app_dir/core/system/files/host/files-open.cjs"
-    node --check "$app_dir/core/system/files/host/files-open.cjs"
-  fi
-  if [[ -f "$DATA_DIR/patch-files-terminal.py" ]]; then
-    python3 "$DATA_DIR/patch-files-terminal.py" "$app_dir"
-    node --check "$app_dir/core/system/files/files-app.js"
+    if ! python3 "$DATA_DIR/patch-files-open.py" "$app_dir/core/system/files/host/files-open.cjs"; then
+      log_update_err "Hata: AppImage uyumluluk yaması uygulanamadı"
+      return 1
+    fi
+    if ! node --check "$app_dir/core/system/files/host/files-open.cjs"; then
+      log_update_err "Hata: files-open.cjs sözdizimi denetimi başarısız"
+      return 1
+    fi
   fi
   if [[ -f "$DATA_DIR/atmos-files-icon.png" ]]; then
     cp -f "$DATA_DIR/atmos-files-icon.png" "$app_dir/core/assets/icon-linux.png"
     [[ -f "$root/usr/share/icons/hicolor/512x512/apps/atmos.png" ]] && \
       cp -f "$DATA_DIR/atmos-files-icon.png" "$root/usr/share/icons/hicolor/512x512/apps/atmos.png"
   fi
-  python3 - "$app_dir/package.json" <<'PY'
+  if ! python3 - "$app_dir/package.json" "$expected_version" <<'PY'
 import json, sys
 from pathlib import Path
 p = Path(sys.argv[1])
+expected = sys.argv[2]
 data = json.loads(p.read_text(encoding="utf-8"))
+if str(data.get("version")) != expected:
+    raise SystemExit(f"package.json version {data.get('version')} != {expected}")
 data["main"] = "core/files-standalone.js"
 data["desktopName"] = "atmos-files.desktop"
 p.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 PY
+  then
+    log_update_err "Hata: package.json güncellenemedi veya sürüm imzayla uyuşmuyor"
+    return 1
+  fi
   # Yerel yamalar (ör. BitLocker disklerini algılama): yeni sürüme uygulanır; uymazsa güncelleme kurulmaz.
   local patch_file
   for patch_file in "$DATA_DIR/patches"/*.patch; do
@@ -77,17 +191,35 @@ PY
     if patch -d "$app_dir" -p1 -R --silent --dry-run < "$patch_file" >/dev/null 2>&1; then
       continue
     fi
-    if ! patch -d "$app_dir" -p1 --batch --forward < "$patch_file"; then
-      printf 'Hata: yerel yama bu sürüme uymadı: %s\n' "$(basename "$patch_file")" >&2
+    if ! patch -d "$app_dir" -p1 --batch --forward --no-backup-if-mismatch < "$patch_file"; then
+      log_update_err "Hata: yerel yama bu sürüme uymadı: $(basename "$patch_file")"
       return 1
     fi
   done
-  node --check "$app_dir/core/files-standalone.js"
-  node --check "$app_dir/core/preload.js"
-  node --check "$app_dir/core/system/files/host/files-host.cjs"
-  node --check "$app_dir/core/system/files/host/files-main.cjs"
-  node --check "$app_dir/core/system/files/host/files-removable.cjs"
-  node --input-type=module --check < "$app_dir/core/system/files/files-app.js"
+  local check
+  for check in \
+    "$app_dir/core/files-standalone.js" \
+    "$app_dir/core/preload.js" \
+    "$app_dir/core/system/files/host/files-host.cjs" \
+    "$app_dir/core/system/files/host/files-main.cjs" \
+    "$app_dir/core/system/files/host/files-removable.cjs"; do
+    if ! node --check "$check"; then
+      log_update_err "Hata: sözdizimi denetimi başarısız: ${check#"$app_dir"/}"
+      return 1
+    fi
+  done
+  if ! node --input-type=module --check < "$app_dir/core/system/files/files-app.js"; then
+    log_update_err "Hata: files-app.js sözdizimi denetimi başarısız"
+    return 1
+  fi
+  if [[ ! -f "$DATA_DIR/verify-candidate.cjs" ]]; then
+    log_update_err "Hata: aday davranış doğrulama betiği eksik"
+    return 1
+  fi
+  if ! node "$DATA_DIR/verify-candidate.cjs" "$root" "$expected_version"; then
+    log_update_err "Hata: aday davranış doğrulaması başarısız"
+    return 1
+  fi
 }
 
 cmd_launch() {
@@ -105,6 +237,188 @@ cmd_launch() {
     "$bin" --ozone-platform-hint=auto "$@" >"$DATA_DIR/app.log" 2>&1 </dev/null
 }
 
+update_locked() {
+  local do_notify="$1" force="$2"
+  local ts; ts="$(date '+%Y-%m-%d %H:%M:%S')"
+  local cur_ver="none"
+  [[ -f "$VERSION_FILE" ]] && cur_ver="$(tr -d '[:space:]' < "$VERSION_FILE")"
+  local old_ver_existed=0
+  [[ -f "$VERSION_FILE" ]] && old_ver_existed=1
+  local old_ver="$cur_ver"
+  local old_target=""
+  if [[ -L "$CURRENT_LINK" ]]; then
+    old_target="$(readlink "$CURRENT_LINK" || true)"
+  fi
+
+  STAGE_DIR="$(mktemp -d "$DATA_DIR/.staging.XXXXXX")"
+  local index_file="$STAGE_DIR/index.json"
+  if ! curl -fsSL --max-time 20 -o "$index_file" "$RELEASE_BASE/index.json"; then
+    fail_update "index.json alınamadı (ağ erişilemiyor)"
+  fi
+
+  local parsed
+  if ! parsed="$(node "$DATA_DIR/verify-release.cjs" "$index_file" "$DATA_DIR/trusted-keys.json" 2>&1)"; then
+    fail_update "release index doğrulanamadı: $(printf '%s\n' "$parsed" | head -n 1)"
+  fi
+  local new_ver file_name want_sha want_size
+  new_ver="$(printf '%s\n' "$parsed" | sed -n '1p')"
+  file_name="$(printf '%s\n' "$parsed" | sed -n '2p')"
+  want_sha="$(printf '%s\n' "$parsed" | sed -n '3p')"
+  want_size="$(printf '%s\n' "$parsed" | sed -n '4p')"
+  if [[ -z "$new_ver" || -z "$file_name" || -z "$want_sha" || -z "$want_size" ]]; then
+    fail_update "release index doğrulama çıktısı eksik"
+  fi
+
+  if [[ "$force" -eq 0 && "$new_ver" == "$cur_ver" && -x "$CURRENT_LINK/atmos" ]]; then
+    log_update "Güncel: Atmos Files $cur_ver"
+    return 0
+  fi
+
+  log_update "Güncelleme indiriliyor: $cur_ver -> $new_ver ($file_name)"
+  local download="$STAGE_DIR/$file_name"
+  if ! curl -fL --retry 3 --retry-delay 2 --max-time 600 --max-filesize "$want_size" -sS -o "$download" "$RELEASE_BASE/$file_name"; then
+    fail_update "AppImage indirilemedi ($file_name)"
+  fi
+  local got_size
+  if ! got_size="$(stat -c %s "$download")"; then
+    fail_update "indirilen dosya boyutu okunamadı"
+  fi
+  if [[ "$got_size" != "$want_size" ]]; then
+    fail_update "indirilen dosya boyutu uyuşmuyor (beklenen $want_size, gelen $got_size)"
+  fi
+  local got_sha
+  if ! got_sha="$(sha256sum "$download" | awk '{print $1}')"; then
+    fail_update "indirilen dosyanın SHA-256 değeri hesaplanamadı"
+  fi
+  if [[ "$got_sha" != "$want_sha" ]]; then
+    fail_update "SHA-256 doğrulaması başarısız (beklenen $want_sha, gelen $got_sha)"
+  fi
+  log_update "İndirilen dosya doğrulandı: $file_name (imza, boyut ve SHA-256)"
+  chmod +x "$download"
+
+  if ! (cd "$STAGE_DIR" && "./$file_name" --appimage-extract >/dev/null); then
+    fail_update "AppImage çıkarılamadı ($file_name)"
+  fi
+  if ! patch_extracted_tree "$STAGE_DIR/squashfs-root" "$new_ver"; then
+    fail_update "yerel yamalar veya aday doğrulaması başarısız"
+  fi
+
+  # Benzersiz bir dizine kur: aynı sürüme --force kurulumunda mevcut dizin
+  # yerinde değiştirilmez; çalışan pencere eski dosyalarını kaybetmez.
+  local new_dir
+  if ! new_dir="$(mktemp -u "$VERSIONS_DIR/${new_ver}.XXXXXX")"; then
+    fail_update "benzersiz sürüm dizini adı üretilemedi"
+  fi
+  if [[ -e "$new_dir" || -L "$new_dir" ]]; then
+    fail_update "benzersiz sürüm dizini zaten mevcut"
+  fi
+  NEW_DIR="$new_dir"
+  if ! mv "$STAGE_DIR/squashfs-root" "$new_dir"; then
+    fail_update "çıkarılan sürüm benzersiz dizine taşınamadı"
+  fi
+
+  local target_dir="$VERSIONS_DIR/$new_ver"
+  local new_rel="versions/$(basename "$new_dir")"
+  if [[ ! -e "$target_dir" && ! -L "$target_dir" ]]; then
+    if ! mv "$new_dir" "$target_dir"; then
+      fail_update "yeni sürüm klasörü etkinleştirilemedi"
+    fi
+    NEW_DIR="$target_dir"
+    new_rel="versions/$new_ver"
+  fi
+
+  # Atomik geçiş: önce geçici symlink + rename ile current, sonra VERSION.
+  # Herhangi bir adım veya tutarlılık kontrolü başarısız olursa eski hedef ve
+  # eski VERSION geri yüklenir; çalışan sürüm dizini silinmez.
+  if ! atomic_symlink "$new_rel" "$CURRENT_LINK"; then
+    fail_update "current bağlantısı güncellenemedi; önceki sürüm korundu"
+  fi
+  if [[ "$(readlink "$CURRENT_LINK" 2>/dev/null || true)" != "$new_rel" || ! -x "$CURRENT_LINK/atmos" ]]; then
+    log_update_err "Hata: current bağlantısı beklenen sürüme işaret etmiyor; geri alınıyor"
+    if ! restore_current_link "$old_target"; then
+      log_update_err "Uyarı: önceki current bağlantısı geri yüklenemedi"
+    fi
+    fail_update "current bağlantısı tutarsız; önceki sürüme geri dönüldü"
+  fi
+  if ! atomic_write_version "$new_ver"; then
+    log_update_err "Hata: VERSION dosyası güncellenemedi; current geri alınıyor"
+    if ! restore_current_link "$old_target"; then
+      log_update_err "Uyarı: önceki current bağlantısı geri yüklenemedi"
+    fi
+    if ! restore_version_file "$old_ver_existed" "$old_ver"; then
+      log_update_err "Uyarı: önceki VERSION dosyası geri yüklenemedi"
+    fi
+    fail_update "VERSION dosyası güncellenemedi; önceki sürüme geri dönüldü"
+  fi
+  if [[ "$(readlink "$CURRENT_LINK" 2>/dev/null || true)" != "$new_rel" \
+        || "$(tr -d '[:space:]' < "$VERSION_FILE" 2>/dev/null || true)" != "$new_ver" \
+        || ! -x "$CURRENT_LINK/atmos" ]]; then
+    log_update_err "Hata: etkinleştirme tutarsız; geri alınıyor"
+    if ! restore_current_link "$old_target"; then
+      log_update_err "Uyarı: önceki current bağlantısı geri yüklenemedi"
+    fi
+    if ! restore_version_file "$old_ver_existed" "$old_ver"; then
+      log_update_err "Uyarı: önceki VERSION dosyası geri yüklenemedi"
+    fi
+    fail_update "etkinleştirme tutarsızlığı; önceki sürüme geri dönüldü"
+  fi
+  # Etkinleştirme tamamlandı; sonraki olası bir hata artık yeni dizini silmemeli.
+  NEW_DIR=""
+
+  # Son 2 sürümü koru (güncel + önceki hedef/rollback yedeği). Çalışan bir
+  # Atmos Files sürecinin kullandığı sürüm dizinleri hiçbir zaman silinmez.
+  if ! python3 - "$VERSIONS_DIR" "$new_rel" "$old_target" <<'PY'
+import re, shutil, sys
+from pathlib import Path
+vdir = Path(sys.argv[1]).resolve()
+keep = set()
+for rel in sys.argv[2:]:
+    if rel.startswith("versions/"):
+        name = rel[len("versions/"):]
+        if name and "/" not in name and (vdir / name).is_dir():
+            keep.add(name)
+# A running Atmos Files process may still use an older version directory.
+prefix = str(vdir) + "/"
+for proc in Path("/proc").iterdir():
+    if not proc.name.isdigit():
+        continue
+    try:
+        parts = (proc / "cmdline").read_bytes().split(b"\0")
+        for part in parts:
+            text = part.decode("utf-8", "ignore")
+            if text.startswith(prefix):
+                name = text[len(prefix):].split("/", 1)[0]
+                if name and (vdir / name).is_dir():
+                    keep.add(name)
+        exe = str((proc / "exe").resolve(strict=True))
+        if exe.startswith(prefix):
+            name = exe[len(prefix):].split("/", 1)[0]
+            if name and (vdir / name).is_dir():
+                keep.add(name)
+    except Exception:
+        pass
+dirs = [p for p in vdir.iterdir() if p.is_dir()]
+if len(keep) < 2:
+    def ver_key(name):
+        m = re.match(r"^(\d+)\.(\d+)\.(\d+)(?:[.+-](.*))?$", name)
+        return (0, int(m.group(1)), int(m.group(2)), int(m.group(3)), m.group(4) or "") if m else (-1, 0, 0, 0, name)
+    older = sorted((p.name for p in dirs if p.name not in keep), key=ver_key)
+    if older:
+        keep.add(older[-1])
+for p in dirs:
+    if p.name not in keep:
+        shutil.rmtree(p, ignore_errors=True)
+PY
+  then
+    log_update_err "Uyarı: eski sürüm klasörleri temizlenemedi"
+  fi
+
+  log_update "Güncellendi: Atmos Files $new_ver (imza, SHA-256 ve aday testleri doğrulandı)"
+  if [[ "$do_notify" -eq 1 ]]; then
+    notify_user "Atmos Files güncellendi ($new_ver)" "Yeni sürüm doğrulandı ve bir sonraki açılış için hazır."
+  fi
+}
+
 cmd_update() {
   local do_notify=0 force=0
   while [[ $# -gt 0 ]]; do
@@ -117,105 +431,86 @@ cmd_update() {
   done
 
   mkdir -p "$DATA_DIR" "$VERSIONS_DIR"
-  local ts; ts="$(date '+%Y-%m-%d %H:%M:%S')"
-  local cur_ver="none"
-  [[ -f "$VERSION_FILE" ]] && cur_ver="$(tr -d '[:space:]' < "$VERSION_FILE")"
-
-  local index_json
-  if ! index_json="$(curl -fsSL --max-time 20 "$RELEASE_BASE/index.json")"; then
-    printf '[%s] index.json alınamadı (ağ erişilemiyor)\n' "$ts" | tee -a "$LOG_FILE" >&2
-    exit 1
-  fi
-
-  local parsed
-  parsed="$(python3 - "$index_json" <<'PY'
-import json, sys
-data = json.loads(sys.argv[1])
-core = data.get("core") or {}
-ver = str(core.get("version") or "").strip()
-inst = next(
-    (i for i in core.get("installers", [])
-     if i.get("platform") == "linux" and i.get("arch") == "x64" and str(i.get("file", "")).endswith(".AppImage")),
-    None,
-)
-if not ver or not inst:
-    sys.exit(1)
-print(ver)
-print(inst["file"])
-print(inst["sha256"])
-PY
-  )" || {
-    printf '[%s] index.json içinde Linux x64 AppImage bulunamadı\n' "$ts" | tee -a "$LOG_FILE" >&2
-    exit 1
-  }
-
-  local new_ver file_name want_sha
-  new_ver="$(printf '%s\n' "$parsed" | sed -n '1p')"
-  file_name="$(printf '%s\n' "$parsed" | sed -n '2p')"
-  want_sha="$(printf '%s\n' "$parsed" | sed -n '3p')"
-
-  if [[ "$force" -eq 0 && "$new_ver" == "$cur_ver" && -x "$CURRENT_LINK/atmos" ]]; then
-    printf '[%s] Güncel: Atmos Files %s\n' "$ts" "$cur_ver" | tee -a "$LOG_FILE"
+  exec 9>"$LOCK_FILE"
+  if ! flock -n 9; then
+    log_update "Başka bir Atmos Files güncellemesi çalışıyor; bu çalıştırma atlandı"
     return 0
   fi
-
-  printf '[%s] Güncelleme indiriliyor: %s -> %s (%s)\n' "$ts" "$cur_ver" "$new_ver" "$file_name" | tee -a "$LOG_FILE"
-
-  local stage
-  stage="$(mktemp -d "$DATA_DIR/.staging.XXXXXX")"
-  trap 'rm -rf "$stage"' RETURN
-
-  curl -fL --retry 3 --retry-delay 2 --max-time 600 -sS -o "$stage/$file_name" "$RELEASE_BASE/$file_name"
-  local got_sha
-  got_sha="$(sha256sum "$stage/$file_name" | awk '{print $1}')"
-  if [[ "$got_sha" != "$want_sha" ]]; then
-    printf '[%s] SHA-256 doğrulaması başarısız (beklenen %s, gelen %s)\n' "$ts" "$want_sha" "$got_sha" | tee -a "$LOG_FILE" >&2
-    exit 1
-  fi
-
-  chmod +x "$stage/$file_name"
-  (cd "$stage" && "./$file_name" --appimage-extract >/dev/null)
-  patch_extracted_tree "$stage/squashfs-root"
-
-  local target_dir="$VERSIONS_DIR/$new_ver"
-  rm -rf "${target_dir}.new"
-  mv "$stage/squashfs-root" "${target_dir}.new"
-  rm -rf "$target_dir"
-  mv "${target_dir}.new" "$target_dir"
-
-  # Atomik geçiş: çalışan süreç etkilenmez, bir sonraki açılış yeni sürümle başlar
-  ln -sfn "versions/$new_ver" "$CURRENT_LINK"
-  printf '%s\n' "$new_ver" > "$VERSION_FILE"
-
-  # Son 2 sürümü koru (güncel + 1 rollback yedeği)
-  python3 - "$VERSIONS_DIR" "$new_ver" "$cur_ver" <<'PY'
-import shutil, sys
-from pathlib import Path
-vdir, keep1, keep2 = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
-keep = {keep1, keep2}
-for p in sorted(vdir.iterdir()):
-    if p.is_dir() and p.name not in keep:
-        shutil.rmtree(p, ignore_errors=True)
-PY
-
-  printf '[%s] Güncellendi: Atmos Files %s (SHA-256 doğrulandı)\n' "$ts" "$new_ver" | tee -a "$LOG_FILE"
-  if [[ "$do_notify" -eq 1 ]]; then
-    notify_user "Atmos Files güncellendi ($new_ver)" "Yeni sürüm doğrulandı ve bir sonraki açılış için hazır."
-  fi
+  UPDATE_NOTIFY="$do_notify"
+  UPDATE_FAILURE=""
+  UPDATE_FAILURE_LOGGED=0
+  STAGE_DIR=""
+  NEW_DIR=""
+  TMP_LINK=""
+  TMP_VERSION=""
+  trap on_update_exit EXIT
+  update_locked "$do_notify" "$force"
 }
 
 cmd_rollback() {
-  local cur_ver=""
+  mkdir -p "$DATA_DIR" "$VERSIONS_DIR"
+  exec 9>"$LOCK_FILE"
+  if ! flock -n 9; then
+    printf 'Başka bir Atmos Files işlemi çalışıyor; geri alma yapılmadı.\n' >&2
+    exit 1
+  fi
+  local cur_ver="" cur_target=""
   [[ -f "$VERSION_FILE" ]] && cur_ver="$(tr -d '[:space:]' < "$VERSION_FILE")"
-  local prev
-  prev="$(ls -1 "$VERSIONS_DIR" 2>/dev/null | grep -vxF "$cur_ver" | tail -n 1 || true)"
-  if [[ -z "$prev" || ! -x "$VERSIONS_DIR/$prev/atmos" ]]; then
+  if [[ -L "$CURRENT_LINK" ]]; then
+    cur_target="$(readlink "$CURRENT_LINK" || true)"
+  fi
+  local prev="" name
+  while IFS= read -r name; do
+    [[ -n "$name" ]] || continue
+    [[ "versions/$name" == "$cur_target" ]] && continue
+    [[ -x "$VERSIONS_DIR/$name/atmos" ]] || continue
+    prev="$name"
+  done < <(ls -1 "$VERSIONS_DIR" 2>/dev/null | sort)
+  if [[ -z "$prev" ]]; then
     printf 'Geri dönülecek yedek sürüm bulunamadı (mevcut: %s).\n' "${cur_ver:-yok}" >&2
     exit 1
   fi
-  ln -sfn "versions/$prev" "$CURRENT_LINK"
-  printf '%s\n' "$prev" > "$VERSION_FILE"
-  printf 'Geri dönüldü: Atmos Files %s\n' "$prev"
+  local prev_ver="$prev"
+  if [[ -f "$VERSIONS_DIR/$prev/resources/app/package.json" ]]; then
+    if ! prev_ver="$(python3 - "$VERSIONS_DIR/$prev/resources/app/package.json" "$prev" <<'PY'
+import json, sys
+from pathlib import Path
+try:
+    version = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8")).get("version")
+    print(version if isinstance(version, str) and version else sys.argv[2])
+except Exception:
+    print(sys.argv[2])
+PY
+    )"; then
+      prev_ver="$prev"
+    fi
+  fi
+  local old_ver_existed=0 old_ver="$cur_ver" old_target="$cur_target"
+  [[ -f "$VERSION_FILE" ]] && old_ver_existed=1
+  local new_rel="versions/$prev"
+  if ! atomic_symlink "$new_rel" "$CURRENT_LINK"; then
+    printf 'Geri alma başarısız: current bağlantısı güncellenemedi.\n' >&2
+    exit 1
+  fi
+  if ! atomic_write_version "$prev_ver"; then
+    if ! restore_current_link "$old_target"; then
+      printf 'Uyarı: önceki current bağlantısı geri yüklenemedi.\n' >&2
+    fi
+    if ! restore_version_file "$old_ver_existed" "$old_ver"; then
+      printf 'Uyarı: önceki VERSION dosyası geri yüklenemedi.\n' >&2
+    fi
+    printf 'Geri alma başarısız: VERSION güncellenemedi; önceki duruma dönüldü.\n' >&2
+    exit 1
+  fi
+  if [[ "$(readlink "$CURRENT_LINK" 2>/dev/null || true)" != "$new_rel" \
+        || "$(tr -d '[:space:]' < "$VERSION_FILE" 2>/dev/null || true)" != "$prev_ver" \
+        || ! -x "$CURRENT_LINK/atmos" ]]; then
+    restore_current_link "$old_target" || true
+    restore_version_file "$old_ver_existed" "$old_ver" || true
+    printf 'Geri alma başarısız: tutarsız sonuç; önceki duruma dönüldü.\n' >&2
+    exit 1
+  fi
+  printf 'Geri dönüldü: Atmos Files %s\n' "$prev_ver"
 }
 
 cmd_status() {

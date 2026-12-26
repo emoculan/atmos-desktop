@@ -1,0 +1,14 @@
+$ node linux/atmos-files-standalone/verify-release.cjs /tmp/opencode/atmos-files-2.0.26/index.json linux/atmos-files-standalone/trusted-keys.json
+2.0.26
+Atmos-2.0.26.AppImage
+d327196e4f491e71833e452fd7e13d79b585c7493a7606f6b00adba00bde9d16
+129468554
+
+$ sha256sum /tmp/opencode/atmos-files-2.0.26/Atmos-2.0.26.AppImage
+d327196e4f491e71833e452fd7e13d79b585c7493a7606f6b00adba00bde9d16  /tmp/opencode/atmos-files-2.0.26/Atmos-2.0.26.AppImage
+
+$ stat -c "%s %n" /tmp/opencode/atmos-files-2.0.26/Atmos-2.0.26.AppImage
+129468554 /tmp/opencode/atmos-files-2.0.26/Atmos-2.0.26.AppImage
+
+$ node linux/atmos-files-standalone/verify-candidate.cjs "$HOME/.local/share/atmos-files/versions/2.0.26" 2.0.26
+candidate ok: 2.0.26

@@ -1,0 +1,17 @@
+✔ watcher, installer and templates are syntactically valid and hardened (20.918456ms)
+✔ install.sh renders and removes units in a temporary home without touching real systemd (33.566165ms)
+✔ baseline syncs fast-forward, detects conflict, suppresses repeats and triggers update only after baseline (1035.362233ms)
+✔ open PR CI changes are detected without PR metadata changes and slurped check-run pages are flattened (656.584828ms)
+✔ watcher lock skips fresh incomplete and live old locks without breaking them and recovers stale locks (703.327569ms)
+✔ origin sync refuses non-fast-forward divergence and reports it once (712.966173ms)
+✔ wrong origin repository is never pushed and the repeated error is throttled (420.582733ms)
+✔ origin/atmos-files is preferred when it exists and feat/atmos-files is the fallback (1022.839531ms)
+✔ failed update-service start is retried on the next run and error notification is not repeated (1084.839816ms)
+ℹ tests 9
+ℹ suites 0
+ℹ pass 9
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 5730.65461

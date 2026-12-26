@@ -1,0 +1,41 @@
+$ $HOME/.local/bin/atmos-files status
+Atmos Files Sürümü  : 2.0.26
+Kurulu Sürümler     : 2.0.25 2.0.26
+Varsayılan Yönetici : atmos-files.desktop
+Güncelleme Zamanl.  : active
+Profil / Tercihler  : $HOME/.config/atmos-files
+
+$ cat $HOME/.local/share/atmos-files/VERSION; readlink $HOME/.local/share/atmos-files/current; ls -1 $HOME/.local/share/atmos-files/versions
+2.0.26
+versions/2.0.26
+2.0.25
+2.0.26
+
+$ node -e "package.json of current"
+2.0.26 core/files-standalone.js atmos-files.desktop
+
+$ node -e "package.json of preserved 2.0.25"
+2.0.25
+
+$ cmp -s linux/atmos-files-standalone/atmos-files $HOME/.local/bin/atmos-files
+launcher matches repository source (device version unchanged)
+
+$ grep AppImage patch in current files-open.cjs
+230:  // AppImages are packages opened by an installer (CachyOS Package Installer), not scripts run directly here.
+
+$ grep bitlocker in current files-removable.cjs
+104: * locked is offered too ({ encrypted: 'bitlocker' }), and unlocked when chosen with its password; once its
+118:      out.push({ device: device.path, label: device.label, size: device.size, fsType: device.fstype, removable: device.hotplug, encrypted: 'bitlocker' });
+
+$ xdg-mime query default inode/directory
+atmos-files.desktop
+
+$ systemctl --user is-active/is-enabled atmos-files-update.timer
+active
+enabled
+
+$ diff -u backup prefs/window-state vs current
+files-prefs.json: identical
+window-state.json: identical
+
+$ running Atmos Files binaries (unique paths)

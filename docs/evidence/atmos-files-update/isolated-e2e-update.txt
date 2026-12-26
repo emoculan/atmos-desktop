@@ -1,0 +1,18 @@
+$ install into isolated HOME/XDG dirs, seed 2.0.25, run update against local copy of signed 2.0.26 release
+[2026-12-26 21:41:46] Güncelleme indiriliyor: 2.0.25 -> 2.0.26 (Atmos-2.0.26.AppImage)
+[2026-12-26 21:41:46] İndirilen dosya doğrulandı: Atmos-2.0.26.AppImage (imza, boyut ve SHA-256)
+Patched files-open.cjs
+patching file core/preload.js
+patching file core/system/files/files-app.js
+patching file core/system/files/host/files-host.cjs
+patching file core/system/files/host/files-main.cjs
+patching file core/system/files/host/files-removable.cjs
+candidate ok: 2.0.26
+[2026-12-26 21:41:47] Güncellendi: Atmos Files 2.0.26 (imza, SHA-256 ve aday testleri doğrulandı)
+
+result:
+2.0.26
+versions/2.0.26
+2.0.25
+2.0.26
+2.0.26 core/files-standalone.js atmos-files.desktop

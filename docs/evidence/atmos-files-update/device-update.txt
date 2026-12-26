@@ -1,0 +1,43 @@
+$ $HOME/.local/bin/atmos-files update --notify
+[2026-12-26 21:30:35] Güncelleme indiriliyor: 2.0.25 -> 2.0.26 (Atmos-2.0.26.AppImage)
+[2026-12-26 21:30:54] İndirilen dosya doğrulandı: Atmos-2.0.26.AppImage (imza, boyut ve SHA-256)
+Patched files-open.cjs
+patching file core/preload.js
+patching file core/system/files/files-app.js
+patching file core/system/files/host/files-host.cjs
+patching file core/system/files/host/files-main.cjs
+patching file core/system/files/host/files-removable.cjs
+candidate ok: 2.0.26
+[2026-12-26 21:30:55] Güncellendi: Atmos Files 2.0.26 (imza, SHA-256 ve aday testleri doğrulandı)
+
+$ systemctl --user start atmos-files-update.service && systemctl --user show ...
+ActiveState=inactive
+Result=success
+ExecMainStatus=0
+
+$ tail -3 $HOME/.local/share/atmos-files/update.log
+[2026-12-26 21:30:54] İndirilen dosya doğrulandı: Atmos-2.0.26.AppImage (imza, boyut ve SHA-256)
+[2026-12-26 21:30:55] Güncellendi: Atmos Files 2.0.26 (imza, SHA-256 ve aday testleri doğrulandı)
+[2026-12-26 21:32:19] Güncel: Atmos Files 2.0.26
+
+$ systemctl --user cat atmos-files-update.service (hardening)
+# $HOME/.config/systemd/user/atmos-files-update.service
+[Unit]
+Description=Check and update Atmos Files from GitHub Releases
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=$HOME/.local/bin/atmos-files update --notify
+Nice=15
+IOSchedulingClass=idle
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=$HOME/.local/share/atmos-files
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK

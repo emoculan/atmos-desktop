@@ -1,0 +1,35 @@
+[Unit]
+Description=Watch Atmos upstream desktop, desktop-latest release and emoculan PRs
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=@BIN@ run
+Environment=ATMOS_WATCH_DATA_DIR=@DATA_DIR@
+Environment="PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin"
+Nice=15
+IOSchedulingClass=idle
+TimeoutStartSec=180
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+UMask=0077
+ReadWritePaths=@DATA_DIR@
+ReadWritePaths=-%h/.config/gh
+ReadWritePaths=-%h/.cache/gh

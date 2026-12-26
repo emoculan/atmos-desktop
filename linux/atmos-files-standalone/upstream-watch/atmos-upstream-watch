@@ -1,0 +1,1335 @@
+#!/usr/bin/env node
+'use strict';
+
+/*
+ * Atmos Upstream Watch
+ *
+ * One lightweight pass:
+ *   - fetches samsaraserenade/atmos-desktop:desktop into a private bare cache
+ *   - fast-forwards emoculan/atmos-desktop:desktop only when it is safe
+ *   - checks conflicts against origin/atmos-files (fallback origin/feat/atmos-files)
+ *     with git merge-tree in the bare cache
+ *   - reads desktop-latest/index.json and starts atmos-files-update.service
+ *     when a release after the initial baseline changes
+ *   - snapshots emoculan/atmos-desktop PR comments, reviews, state, merge and CI
+ *
+ * No checkout is created or changed. State, summary and log live under
+ * $XDG_DATA_HOME/atmos-upstream-watch (or ~/.local/share/atmos-upstream-watch).
+ */
+
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+
+const HOME = os.homedir();
+const XDG_DATA_HOME = process.env.XDG_DATA_HOME || path.join(HOME, '.local', 'share');
+
+function envBool(name, fallback) {
+  const value = process.env[name];
+  if (value === undefined || value === '') return fallback;
+  return !['0', 'false', 'no', 'off'].includes(String(value).trim().toLowerCase());
+}
+
+function envNumber(name, fallback) {
+  const value = Number(process.env[name]);
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+function devBranchCandidates() {
+  const explicit = process.env.ATMOS_WATCH_DEV_BRANCHES || process.env.ATMOS_WATCH_DEV_BRANCH || '';
+  const values = explicit
+    ? explicit.split(',').map(value => value.trim()).filter(Boolean)
+    : ['atmos-files', 'feat/atmos-files'];
+  return [...new Set(values)];
+}
+
+const CONFIG = {
+  dataDir: process.env.ATMOS_WATCH_DATA_DIR || path.join(XDG_DATA_HOME, 'atmos-upstream-watch'),
+  originUrl: process.env.ATMOS_WATCH_ORIGIN_URL || 'https://github.com/emoculan/atmos-desktop.git',
+  upstreamUrl: process.env.ATMOS_WATCH_UPSTREAM_URL || 'https://github.com/samsaraserenade/atmos-desktop.git',
+  originSlug: String(process.env.ATMOS_WATCH_ORIGIN_SLUG || 'emoculan/atmos-desktop').trim().toLowerCase(),
+  upstreamSlug: String(process.env.ATMOS_WATCH_UPSTREAM_SLUG || 'samsaraserenade/atmos-desktop').trim().toLowerCase(),
+  prRepo: process.env.ATMOS_WATCH_PR_REPO || 'emoculan/atmos-desktop',
+  devBranches: devBranchCandidates(),
+  updateService: process.env.ATMOS_WATCH_UPDATE_SERVICE || 'atmos-files-update.service',
+  releaseIndexUrl: process.env.ATMOS_WATCH_RELEASE_INDEX_URL ||
+    'https://github.com/samsaraserenade/atmos-desktop/releases/download/desktop-latest/index.json',
+  notify: envBool('ATMOS_WATCH_NOTIFY', true),
+  errorCooldownMs: envNumber('ATMOS_WATCH_ERROR_COOLDOWN_SEC', 6 * 60 * 60) * 1000,
+  fullPrRefreshMs: envNumber('ATMOS_WATCH_FULL_PR_REFRESH_SEC', 24 * 60 * 60) * 1000,
+  cmdTimeoutMs: envNumber('ATMOS_WATCH_CMD_TIMEOUT_MS', 90000),
+  pushTimeoutMs: envNumber('ATMOS_WATCH_PUSH_TIMEOUT_MS', 120000),
+  lockGraceMs: envNumber('ATMOS_WATCH_LOCK_GRACE_MS', 60 * 1000),
+};
+
+const PATHS = {
+  cache: path.join(CONFIG.dataDir, 'repo.git'),
+  state: path.join(CONFIG.dataDir, 'state.json'),
+  summary: path.join(CONFIG.dataDir, 'summary.md'),
+  log: path.join(CONFIG.dataDir, 'watch.log'),
+  lock: path.join(CONFIG.dataDir, 'watch.lock'),
+  fatal: path.join(CONFIG.dataDir, 'fatal-notify.json'),
+};
+
+const MAX_LOG_BYTES = 1024 * 1024;
+const MAX_EVENTS = 60;
+
+function redact(value) {
+  return String(value ?? '')
+    .replace(/github_pat_[A-Za-z0-9_]+/g, '[redacted]')
+    .replace(/gh[pousr]_[A-Za-z0-9_]+/g, '[redacted]')
+    .replace(/(https?:\/\/)[^/@\s]+@/g, '$1[redacted]@')
+    .replace(/\b(password|token|secret|authorization)\s*[=:]\s*\S+/gi, '$1=[redacted]');
+}
+
+function clean(value, max = 300) {
+  return redact(value)
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, max);
+}
+
+function excerpt(value, max = 150) {
+  const text = clean(value, max + 1);
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+function shortSha(sha) {
+  return sha ? String(sha).slice(0, 7) : 'yok';
+}
+
+function nowIso() {
+  return new Date().toISOString();
+}
+
+function displayPath(file) {
+  const home = HOME.replace(/\/+$/, '');
+  if (!home) return file;
+  if (file === home) return '$HOME';
+  if (file.startsWith(`${home}${path.sep}`)) return `$HOME${file.slice(home.length)}`;
+  return file;
+}
+
+function localTime(iso) {
+  if (!iso) return 'yok';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  return d.toLocaleString('tr-TR');
+}
+
+function mkdirp(dir) {
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+}
+
+function atomicWrite(file, content, mode = 0o600) {
+  const tmp = `${file}.tmp-${process.pid}`;
+  fs.writeFileSync(tmp, content, { mode });
+  try { fs.chmodSync(tmp, mode); } catch { /* best effort */ }
+  fs.renameSync(tmp, file);
+}
+
+function appendLog(level, message) {
+  try {
+    mkdirp(CONFIG.dataDir);
+    if (fs.existsSync(PATHS.log)) {
+      try {
+        if (fs.statSync(PATHS.log).size > MAX_LOG_BYTES) {
+          fs.renameSync(PATHS.log, `${PATHS.log}.1`);
+        }
+      } catch { /* logging must not break the run */ }
+    }
+    fs.appendFileSync(PATHS.log, `[${nowIso()}] ${level} ${clean(message, 1200)}\n`);
+  } catch { /* logging must not break the run */ }
+}
+
+function runCmd(cmd, args, options = {}) {
+  const result = spawnSync(cmd, args, {
+    encoding: 'utf8',
+    timeout: options.timeout || CONFIG.cmdTimeoutMs,
+    maxBuffer: 32 * 1024 * 1024,
+    env: {
+      ...process.env,
+      GIT_TERMINAL_PROMPT: '0',
+      GH_PROMPT_DISABLED: '1',
+      GH_NO_UPDATE_NOTIFIER: '1',
+      NO_COLOR: '1',
+      ...(options.env || {}),
+    },
+  });
+  const timeout = result.error && result.error.code === 'ETIMEDOUT';
+  return {
+    ok: !result.error && result.status === 0,
+    status: result.status,
+    stdout: result.stdout || '',
+    stderr: result.stderr || '',
+    error: result.error,
+    errorText: timeout
+      ? `zaman aşımı (${Math.round((options.timeout || CONFIG.cmdTimeoutMs) / 1000)} sn)`
+      : (result.error ? result.error.message : ''),
+  };
+}
+
+function cmdFailure(result) {
+  if (result.errorText) return clean(result.errorText, 300);
+  const text = clean(result.stderr || result.stdout || `çıkış kodu ${result.status}`, 300);
+  return text || `çıkış kodu ${result.status}`;
+}
+
+function git(args, options = {}) {
+  return runCmd('git', [`--git-dir=${PATHS.cache}`, ...args], options);
+}
+
+function gitConfig(key) {
+  const result = git(['config', '--get', key]);
+  return result.ok ? result.stdout.trim() : '';
+}
+
+function repoSlugFromUrl(url) {
+  const match = String(url || '').trim().match(/(?:^|@|:\/\/)github\.com[:/]([^/\s]+\/[^/\s]+?)(?:\.git)?\/?$/i);
+  return match ? match[1].toLowerCase() : null;
+}
+
+function ensureCache() {
+  mkdirp(CONFIG.dataDir);
+  if (!fs.existsSync(path.join(PATHS.cache, 'HEAD'))) {
+    fs.rmSync(PATHS.cache, { recursive: true, force: true });
+    const init = runCmd('git', ['init', '--bare', '--quiet', PATHS.cache]);
+    if (!init.ok) throw new Error(`git önbelleği oluşturulamadı: ${cmdFailure(init)}`);
+  }
+  const bare = git(['rev-parse', '--is-bare-repository']);
+  if (!bare.ok || bare.stdout.trim() !== 'true') {
+    throw new Error('upstream-watch önbelleği bare git deposu değil');
+  }
+  for (const [name, url] of [['origin', CONFIG.originUrl], ['upstream', CONFIG.upstreamUrl]]) {
+    const current = gitConfig(`remote.${name}.url`);
+    if (!current) {
+      const added = git(['remote', 'add', name, url]);
+      if (!added.ok) throw new Error(`${name} remote eklenemedi: ${cmdFailure(added)}`);
+    } else if (current !== url) {
+      const changed = git(['remote', 'set-url', name, url]);
+      if (!changed.ok) throw new Error(`${name} remote güncellenemedi: ${cmdFailure(changed)}`);
+    }
+  }
+  const wanted = [
+    '+refs/heads/desktop:refs/remotes/origin/desktop',
+    ...CONFIG.devBranches.map(branch => `+refs/heads/${branch}:refs/remotes/origin/${branch}`),
+  ];
+  git(['config', '--unset-all', 'remote.origin.fetch']);
+  for (const line of wanted) git(['config', '--add', 'remote.origin.fetch', line]);
+  git(['config', 'remote.upstream.fetch', '+refs/heads/desktop:refs/remotes/upstream/desktop']);
+  git(['config', 'gc.auto', '0']);
+}
+
+function checkRepoIdentity() {
+  const originUrl = gitConfig('remote.origin.url');
+  const upstreamUrl = gitConfig('remote.upstream.url');
+  const originSlug = repoSlugFromUrl(originUrl);
+  const upstreamSlug = repoSlugFromUrl(upstreamUrl);
+  const originOk = originSlug === CONFIG.originSlug;
+  const upstreamOk = upstreamSlug === CONFIG.upstreamSlug;
+  const issues = [];
+  if (!originOk) {
+    issues.push(`origin deposu beklenen ${CONFIG.originSlug} değil (${clean(originUrl || 'tanımsız', 120)})`);
+  }
+  if (!upstreamOk) {
+    issues.push(`upstream deposu beklenen ${CONFIG.upstreamSlug} değil (${clean(upstreamUrl || 'tanımsız', 120)})`);
+  }
+  return { originOk, upstreamOk, issues, originSlug, upstreamSlug };
+}
+
+function fetchRef(remote, branch, timeout = CONFIG.cmdTimeoutMs) {
+  const result = git([
+    'fetch', '--no-tags', '--prune', remote,
+    `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`,
+  ], { timeout });
+  if (!result.ok) throw new Error(`${remote} ${branch} alınamadı: ${cmdFailure(result)}`);
+  const ref = git(['rev-parse', `refs/remotes/${remote}/${branch}`]);
+  if (!ref.ok) throw new Error(`${remote} ${branch} referansı okunamadı: ${cmdFailure(ref)}`);
+  return ref.stdout.trim();
+}
+
+function remoteBranchExists(remote, branch) {
+  const result = git([
+    'ls-remote', '--exit-code', '--heads', remote, `refs/heads/${branch}`,
+  ]);
+  if (result.status === 0) return result.stdout.trim().length > 0;
+  if (result.status === 2) return false;
+  throw new Error(`${remote}/${branch} varlığı kontrol edilemedi: ${cmdFailure(result)}`);
+}
+
+function resolveDevBranch(identity) {
+  if (!identity.originOk) throw new Error('origin deposu yanlış; geliştirme dalı seçilemedi');
+  const tried = [];
+  for (const branch of CONFIG.devBranches) {
+    tried.push(branch);
+    if (remoteBranchExists('origin', branch)) {
+      return {
+        branch,
+        preferredBranch: CONFIG.devBranches[0],
+        fallback: branch !== CONFIG.devBranches[0],
+        tried,
+      };
+    }
+  }
+  throw new Error(`origin üzerinde geliştirme dalı bulunamadı (denenen: ${tried.map(branch => `origin/${branch}`).join(', ')})`);
+}
+
+function revParse(ref) {
+  const result = git(['rev-parse', '--verify', ref]);
+  return result.ok ? result.stdout.trim() : '';
+}
+
+function isAncestor(ancestor, descendant) {
+  const result = git(['merge-base', '--is-ancestor', ancestor, descendant]);
+  if (result.status === 0) return true;
+  if (result.status === 1) return false;
+  throw new Error(`merge-base kontrolü başarısız: ${cmdFailure(result)}`);
+}
+
+function commitSubject(ref) {
+  const result = git(['log', '-1', '--format=%s', ref]);
+  return result.ok ? clean(result.stdout, 160) : '';
+}
+
+function commitList(fromSha, toSha) {
+  if (!fromSha || !toSha) return [];
+  let args;
+  let rewritten = false;
+  try {
+    if (isAncestor(fromSha, toSha)) {
+      args = ['log', '--format=%h%x09%s', `${fromSha}..${toSha}`, '-n', '20'];
+    } else {
+      rewritten = true;
+      args = ['log', '--format=%h%x09%s', '-n', '10', toSha];
+    }
+  } catch {
+    rewritten = true;
+    args = ['log', '--format=%h%x09%s', '-n', '10', toSha];
+  }
+  const result = git(args);
+  const lines = result.ok
+    ? result.stdout.split('\n').map(line => clean(line, 180)).filter(Boolean)
+    : [];
+  return { lines, rewritten };
+}
+
+function checkUpstream(identity, baseline, errors, events) {
+  if (!identity.upstreamOk) return null;
+  let sha;
+  try {
+    sha = fetchRef('upstream', 'desktop');
+  } catch (error) {
+    errors.push({ source: 'upstream', message: clean(error.message, 300) });
+    return null;
+  }
+  const subject = commitSubject('refs/remotes/upstream/desktop');
+  if (baseline && baseline.sha === sha) {
+    return { ...baseline, subject, seenAt: nowIso() };
+  }
+  if (baseline) {
+    const commits = commitList(baseline.sha, sha);
+    const countText = commits.rewritten
+      ? 'geçmiş yeniden yazılmış olabilir'
+      : `${commits.lines.length}${commits.lines.length === 20 ? '+' : ''} yeni commit`;
+    const text = `Upstream desktop güncellendi: ${countText} (${shortSha(sha)} ${subject || 'başlık yok'})`;
+    events.push({ type: 'upstream', text });
+    appendLog('INFO', text);
+    return {
+      sha,
+      subject,
+      seenAt: nowIso(),
+      lastChange: text,
+      lastCommits: commits.lines,
+    };
+  }
+  appendLog('INFO', `Upstream desktop baseline: ${shortSha(sha)} ${subject}`);
+  return {
+    sha,
+    subject,
+    seenAt: nowIso(),
+    lastChange: 'ilk baseline',
+    lastCommits: [],
+  };
+}
+
+function syncOrigin(identity, upstreamSha, previousSync, baseline, errors, events) {
+  if (!identity.originOk || !identity.upstreamOk || !upstreamSha) {
+    return {
+      ...(previousSync || {}),
+      status: !identity.originOk || !identity.upstreamOk ? 'wrong-repo' : 'skipped',
+      detail: identity.issues.join('; ') || 'upstream commit yok',
+      checkedAt: nowIso(),
+      verified: false,
+    };
+  }
+  let originSha;
+  try {
+    originSha = fetchRef('origin', 'desktop');
+  } catch (error) {
+    errors.push({ source: 'sync', message: clean(error.message, 300) });
+    return {
+      ...(previousSync || {}),
+      status: 'fetch-error',
+      detail: clean(error.message, 240),
+      checkedAt: nowIso(),
+      verified: false,
+    };
+  }
+
+  if (originSha === upstreamSha) {
+    const sync = {
+      status: 'in-sync',
+      originSha,
+      upstreamSha,
+      detail: 'origin desktop upstream ile aynı',
+      checkedAt: nowIso(),
+      verified: true,
+      verifiedAt: nowIso(),
+      warnedKey: null,
+    };
+    appendLog('INFO', `Origin desktop senkron: ${shortSha(upstreamSha)}`);
+    return sync;
+  }
+
+  if (isAncestor(originSha, upstreamSha)) {
+    appendLog('INFO', `Origin desktop fast-forward: ${shortSha(originSha)} -> ${shortSha(upstreamSha)}`);
+    const push = git(['push', '--porcelain', 'origin', `${upstreamSha}:refs/heads/desktop`], {
+      timeout: CONFIG.pushTimeoutMs,
+    });
+    if (!push.ok) {
+      const message = `origin desktop push başarısız: ${cmdFailure(push)}`;
+      errors.push({ source: 'sync', message });
+      return {
+        ...(previousSync || {}),
+        status: 'push-error',
+        originSha,
+        upstreamSha,
+        detail: clean(message, 240),
+        checkedAt: nowIso(),
+        verified: false,
+      };
+    }
+    const verify = git(['ls-remote', 'origin', 'refs/heads/desktop']);
+    const remoteSha = verify.ok ? (verify.stdout.trim().split(/\s+/)[0] || '') : '';
+    if (!verify.ok || remoteSha !== upstreamSha) {
+      const message = `origin desktop push doğrulanamadı (uzak ${shortSha(remoteSha) || 'yok'}, beklenen ${shortSha(upstreamSha)})`;
+      errors.push({ source: 'sync', message });
+      return {
+        ...(previousSync || {}),
+        status: 'verify-error',
+        originSha,
+        upstreamSha,
+        detail: clean(message, 240),
+        checkedAt: nowIso(),
+        verified: false,
+      };
+    }
+    try {
+      fetchRef('origin', 'desktop');
+    } catch (error) {
+      appendLog('WARN', `Push sonrası origin ref yenilenemedi: ${clean(error.message, 240)}`);
+    }
+    const text = `origin/desktop senkron edildi: ${shortSha(originSha)} -> ${shortSha(upstreamSha)} (fast-forward)`;
+    appendLog('INFO', text);
+    if (!baseline) events.push({ type: 'sync', text });
+    return {
+      status: 'synced',
+      originSha,
+      upstreamSha,
+      detail: text,
+      checkedAt: nowIso(),
+      verified: true,
+      verifiedAt: nowIso(),
+      warnedKey: null,
+    };
+  }
+
+  const originAhead = isAncestor(upstreamSha, originSha);
+  const status = originAhead ? 'origin-ahead' : 'diverged';
+  const detail = originAhead
+    ? `origin desktop upstream'ın ilerisinde (${shortSha(originSha)}), dokunulmadı`
+    : `origin desktop ile upstream ayrışmış (${shortSha(originSha)} / ${shortSha(upstreamSha)}), fast-forward değil; dokunulmadı`;
+  const warnedKey = `${status}:${originSha}:${upstreamSha}`;
+  if ((previousSync && previousSync.warnedKey) !== warnedKey) {
+    const text = `Origin sync atlandı: ${detail}`;
+    events.push({ type: 'sync', text });
+    appendLog('WARN', text);
+  } else {
+    appendLog('INFO', `Origin sync atlandı (tekrar bildirilmedi): ${detail}`);
+  }
+  return {
+    status,
+    originSha,
+    upstreamSha,
+    detail,
+    checkedAt: nowIso(),
+    verified: false,
+    verifiedAt: null,
+    warnedKey,
+  };
+}
+
+function checkConflict(identity, upstreamSha, previousConflict, errors, events) {
+  if (!identity.originOk || !identity.upstreamOk || !upstreamSha) {
+    return previousConflict || null;
+  }
+  let selection;
+  try {
+    selection = resolveDevBranch(identity);
+  } catch (error) {
+    errors.push({ source: 'conflict', message: clean(error.message, 300) });
+    return previousConflict || null;
+  }
+  const branch = selection.branch;
+  let devSha;
+  try {
+    devSha = fetchRef('origin', branch);
+  } catch (error) {
+    errors.push({ source: 'conflict', message: clean(error.message, 300) });
+    return previousConflict || null;
+  }
+  const devRef = `refs/remotes/origin/${branch}`;
+  const upstreamRef = 'refs/remotes/upstream/desktop';
+  const result = git(['merge-tree', '--write-tree', '--no-messages', '--name-only', devRef, upstreamRef]);
+  let cleanMerge = false;
+  let conflicts = [];
+  if (result.status === 0) {
+    cleanMerge = true;
+  } else if (result.status === 1) {
+    conflicts = result.stdout.split('\n').slice(1).map(line => line.trim()).filter(Boolean);
+    if (!conflicts.length) {
+      errors.push({ source: 'conflict', message: 'merge-tree çatışma bildirdi ama dosya listesi boş' });
+      return previousConflict || null;
+    }
+  } else {
+    errors.push({ source: 'conflict', message: `merge-tree başarısız: ${cmdFailure(result)}` });
+    return previousConflict || null;
+  }
+  const signature = cleanMerge
+    ? `clean:${devSha}`
+    : `conflict:${devSha}:${conflicts.slice().sort().join('|')}`;
+  const hadPrevious = Boolean(previousConflict);
+  const previousSignature = hadPrevious ? previousConflict.lastNotifiedSignature : undefined;
+  const previousBranch = hadPrevious ? previousConflict.devBranch : undefined;
+  let lastNotifiedSignature = previousSignature;
+  if (hadPrevious && previousBranch && previousBranch !== branch) {
+    const text = `Geliştirme dalı seçimi: origin/${previousBranch} -> origin/${branch}${selection.fallback ? ' (fallback)' : ' (öncelikli)'}`;
+    events.push({ type: 'conflict', text });
+    appendLog('INFO', text);
+  }
+  if (!hadPrevious) {
+    lastNotifiedSignature = signature;
+    const mode = selection.fallback
+      ? `fallback origin/${branch}; origin/${selection.preferredBranch} henüz yok`
+      : `öncelikli origin/${branch}`;
+    appendLog('INFO', cleanMerge
+      ? `Çatışma kontrolü baseline temiz (${mode}, ${shortSha(devSha)})`
+      : `Çatışma kontrolü baseline (${mode}): ${conflicts.length} dosya (${conflicts.slice(0, 5).join(', ')})`);
+  } else if (previousSignature !== signature) {
+    if (!cleanMerge) {
+      const text = `Çatışma (${branch} ↔ upstream desktop): ${conflicts.slice(0, 8).join(', ')}${conflicts.length > 8 ? ` (+${conflicts.length - 8})` : ''}`;
+      events.push({ type: 'conflict', text });
+      appendLog('WARN', text);
+    } else if (previousConflict && previousConflict.clean === false) {
+      const text = `Çatışma kalktı: ${branch} ↔ upstream desktop temiz`;
+      events.push({ type: 'conflict', text });
+      appendLog('INFO', text);
+    }
+    lastNotifiedSignature = signature;
+  }
+  return {
+    key: `${upstreamSha}:${branch}:${devSha}`,
+    upstreamSha,
+    devSha,
+    devBranch: branch,
+    devRef: `origin/${branch}`,
+    fallback: selection.fallback,
+    preferredBranch: selection.preferredBranch,
+    candidates: CONFIG.devBranches,
+    branchTried: selection.tried,
+    clean: cleanMerge,
+    conflicts,
+    signature,
+    lastNotifiedSignature,
+    checkedAt: nowIso(),
+    method: 'git merge-tree --write-tree --name-only (bare önbellek; checkout yazılmaz)',
+  };
+}
+
+function checkRelease(previousRelease, errors, events) {
+  const response = runCmd('curl', ['-fsSL', '--max-time', '20', CONFIG.releaseIndexUrl], { timeout: 30000 });
+  if (!response.ok) {
+    errors.push({ source: 'release', message: `desktop-latest/index.json alınamadı: ${cmdFailure(response)}` });
+    return previousRelease || null;
+  }
+  let data;
+  try {
+    data = JSON.parse(response.stdout);
+  } catch {
+    errors.push({ source: 'release', message: 'desktop-latest/index.json geçerli JSON değil' });
+    return previousRelease || null;
+  }
+  const version = String(data && data.core && data.core.version || '').trim();
+  if (!version) {
+    errors.push({ source: 'release', message: 'index.json içinde core.version bulunamadı' });
+    return previousRelease || null;
+  }
+  const checkedAt = nowIso();
+  if (!previousRelease) {
+    appendLog('INFO', `Sürüm baseline: ${version} (güncelleme servisi tetiklenmedi)`);
+    return {
+      version,
+      baselineVersion: version,
+      triggeredVersion: version,
+      triggerState: 'baseline',
+      lastCheckedAt: checkedAt,
+    };
+  }
+  const next = { ...previousRelease, version, lastCheckedAt: checkedAt };
+  if (version !== previousRelease.version) {
+    const text = `Yeni Atmos Files sürümü: ${previousRelease.version} -> ${version}`;
+    events.push({ type: 'release', text });
+    appendLog('INFO', text);
+  }
+  if (next.triggeredVersion !== version) {
+    const started = runCmd('systemctl', ['--user', '--no-block', 'start', CONFIG.updateService]);
+    if (started.ok) {
+      next.triggeredVersion = version;
+      next.triggerState = 'triggered';
+      next.lastTriggeredAt = checkedAt;
+      delete next.lastTriggerError;
+      const text = `${CONFIG.updateService} tetiklendi (sürüm ${version})`;
+      events.push({ type: 'update-service', text });
+      appendLog('INFO', text);
+    } else {
+      const failure = cmdFailure(started);
+      next.triggerState = 'trigger-error';
+      next.lastTriggerError = clean(failure, 240);
+      errors.push({ source: 'update-service', message: `${CONFIG.updateService} başlatılamadı: ${clean(failure, 240)}` });
+      appendLog('ERROR', `${CONFIG.updateService} başlatılamadı: ${clean(failure, 240)}`);
+    }
+  }
+  return next;
+}
+
+function ghApi(endpoint, { paginate = false, slurp = false } = {}) {
+  const args = ['api'];
+  if (paginate) args.push('--paginate');
+  if (slurp) args.push('--slurp');
+  args.push(endpoint);
+  const result = runCmd('gh', args, { timeout: CONFIG.cmdTimeoutMs });
+  const shortEndpoint = endpoint.split('?')[0];
+  if (!result.ok) {
+    throw new Error(`gh api ${shortEndpoint}: ${cmdFailure(result)}`);
+  }
+  let data;
+  try {
+    data = JSON.parse(result.stdout || 'null');
+  } catch {
+    throw new Error(`gh api JSON çözümlenemedi: ${shortEndpoint}`);
+  }
+  if (paginate && slurp && Array.isArray(data) && data.some(Array.isArray)) {
+    data = data.flat();
+  }
+  return data;
+}
+
+function asArray(value) {
+  return Array.isArray(value) ? value : [];
+}
+
+function toCommentMap(list) {
+  const map = {};
+  for (const item of asArray(list)) {
+    if (!item || item.id === undefined || item.id === null) continue;
+    map[String(item.id)] = {
+      author: item.user && item.user.login ? String(item.user.login) : 'bilinmiyor',
+      createdAt: item.created_at || '',
+      updatedAt: item.updated_at || item.created_at || '',
+      path: item.path || '',
+      body: excerpt(item.body, 150),
+    };
+  }
+  return map;
+}
+
+function toReviewMap(list) {
+  const map = {};
+  for (const item of asArray(list)) {
+    if (!item || item.id === undefined || item.id === null) continue;
+    map[String(item.id)] = {
+      author: item.user && item.user.login ? String(item.user.login) : 'bilinmiyor',
+      state: String(item.state || ''),
+      submittedAt: item.submitted_at || '',
+      body: excerpt(item.body, 150),
+    };
+  }
+  return map;
+}
+
+function flattenCheckRuns(data) {
+  const runs = [];
+  const visit = value => {
+    if (!value) return;
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item);
+      return;
+    }
+    if (typeof value !== 'object') return;
+    if (Array.isArray(value.check_runs)) {
+      for (const run of value.check_runs) {
+        if (run && typeof run === 'object') runs.push(run);
+      }
+      return;
+    }
+    if ('status' in value || 'conclusion' in value || 'name' in value) runs.push(value);
+  };
+  visit(Array.isArray(data) ? data : [data]);
+  return runs;
+}
+
+function aggregateCi(status, checks) {
+  const values = [];
+  for (const item of asArray(status && status.statuses)) {
+    if (item && item.state) values.push(String(item.state).toLowerCase());
+  }
+  for (const run of flattenCheckRuns(checks)) {
+    if (!run) continue;
+    if (run.status && String(run.status).toLowerCase() !== 'completed') {
+      values.push('pending');
+    } else if (run.conclusion) {
+      values.push(String(run.conclusion).toLowerCase());
+    }
+  }
+  const failed = new Set(['failure', 'error', 'timed_out', 'action_required', 'startup_failure', 'cancelled']);
+  const pending = new Set(['pending', 'queued', 'in_progress', 'waiting', 'requested']);
+  if (values.some(value => failed.has(value))) return 'failure';
+  if (values.some(value => pending.has(value))) return 'pending';
+  if (values.some(value => ['success', 'neutral', 'skipped'].includes(value))) return 'success';
+  return 'none';
+}
+
+function fetchPrCi(headSha) {
+  const base = `repos/${CONFIG.prRepo}`;
+  const status = ghApi(`${base}/commits/${headSha}/status`);
+  const checks = ghApi(`${base}/commits/${headSha}/check-runs?per_page=100`, { paginate: true, slurp: true });
+  return aggregateCi(status, checks);
+}
+
+function fetchPrDetails(number, headSha) {
+  const base = `repos/${CONFIG.prRepo}`;
+  const comments = ghApi(`${base}/issues/${number}/comments?per_page=100`, { paginate: true, slurp: true });
+  const reviewComments = ghApi(`${base}/pulls/${number}/comments?per_page=100`, { paginate: true, slurp: true });
+  const reviews = ghApi(`${base}/pulls/${number}/reviews?per_page=100`, { paginate: true, slurp: true });
+  return {
+    comments: toCommentMap(comments),
+    reviewComments: toCommentMap(reviewComments),
+    reviews: toReviewMap(reviews),
+    ci: fetchPrCi(headSha),
+  };
+}
+
+function prBasic(pr) {
+  return {
+    number: Number(pr.number),
+    title: String(pr.title || ''),
+    state: String(pr.state || ''),
+    draft: Boolean(pr.draft),
+    merged: Boolean(pr.merged_at),
+    mergedAt: pr.merged_at || null,
+    mergeCommitSha: pr.merge_commit_sha || null,
+    updatedAt: pr.updated_at || '',
+    commentsCount: Number(pr.comments || 0),
+    reviewCommentsCount: Number(pr.review_comments || 0),
+    headSha: pr.head && pr.head.sha ? String(pr.head.sha) : '',
+    baseRef: pr.base && pr.base.ref ? String(pr.base.ref) : '',
+    url: pr.html_url || '',
+    author: pr.user && pr.user.login ? String(pr.user.login) : '',
+  };
+}
+
+function prFingerprint(basic) {
+  return [
+    basic.updatedAt,
+    basic.commentsCount,
+    basic.reviewCommentsCount,
+    basic.headSha,
+    basic.state,
+    basic.draft ? '1' : '0',
+    basic.merged ? '1' : '0',
+    basic.mergedAt || '',
+    basic.merged ? (basic.mergeCommitSha || '') : '',
+    basic.baseRef,
+  ].join('|');
+}
+
+function diffPr(prev, basic, details) {
+  const n = basic.number;
+  const events = [];
+  if (!prev) {
+    return [{ type: 'pr', text: `Yeni PR #${n}: ${basic.title} [${basic.state}${basic.draft ? ', taslak' : ''}]` }];
+  }
+  const old = prev.basic || {};
+  if (old.merged !== basic.merged || (basic.merged && old.mergedAt !== basic.mergedAt)) {
+    events.push(basic.merged
+      ? `PR #${n} merge edildi: ${basic.title} (${shortSha(basic.mergeCommitSha)})`
+      : `PR #${n} merge durumu değişti: ${basic.title}`);
+  } else if (old.state !== basic.state) {
+    events.push(`PR #${n} durum: ${old.state} -> ${basic.state}`);
+  } else if (basic.merged && old.mergeCommitSha !== basic.mergeCommitSha) {
+    events.push(`PR #${n} merge commit: ${shortSha(old.mergeCommitSha)} -> ${shortSha(basic.mergeCommitSha)}`);
+  }
+  if (old.draft !== basic.draft) {
+    events.push(`PR #${n} taslak: ${basic.draft ? 'evet' : 'hayır'}`);
+  }
+  if (old.headSha !== basic.headSha) {
+    events.push(`PR #${n} yeni commit: ${shortSha(old.headSha)} -> ${shortSha(basic.headSha)}`);
+  }
+  if (old.baseRef !== basic.baseRef) {
+    events.push(`PR #${n} hedef dal: ${old.baseRef} -> ${basic.baseRef}`);
+  }
+  if (old.title !== basic.title) {
+    events.push(`PR #${n} başlık güncellendi: ${basic.title}`);
+  }
+
+  const prevComments = prev.comments || {};
+  for (const [id, comment] of Object.entries(details.comments)) {
+    const old = prevComments[id];
+    if (!old) {
+      events.push(`PR #${n} yeni yorum (${comment.author}): ${comment.body || '(boş)'}`);
+    } else if (old.updatedAt !== comment.updatedAt || old.body !== comment.body) {
+      events.push(`PR #${n} yorum güncellendi (${comment.author}): ${comment.body || '(boş)'}`);
+    }
+  }
+  const prevReviewComments = prev.reviewComments || {};
+  for (const [id, comment] of Object.entries(details.reviewComments)) {
+    const old = prevReviewComments[id];
+    if (!old) {
+      const where = comment.path ? `, ${comment.path}` : '';
+      events.push(`PR #${n} yeni satır yorumu (${comment.author}${where}): ${comment.body || '(boş)'}`);
+    } else if (old.updatedAt !== comment.updatedAt || old.body !== comment.body) {
+      events.push(`PR #${n} satır yorumu güncellendi (${comment.author}): ${comment.body || '(boş)'}`);
+    }
+  }
+  const prevReviews = prev.reviews || {};
+  for (const [id, review] of Object.entries(details.reviews)) {
+    const old = prevReviews[id];
+    if (!old) {
+      events.push(`PR #${n} yeni review (${review.author}, ${review.state || 'durum yok'}): ${review.body || '(boş)'}`);
+    } else if (old.state !== review.state) {
+      events.push(`PR #${n} review güncellendi (${review.author}): ${old.state || '?'} -> ${review.state || '?'}`);
+    }
+  }
+  if ((prev.ci || 'none') !== details.ci) {
+    events.push(`PR #${n} CI durumu: ${prev.ci || 'none'} -> ${details.ci}`);
+  }
+  return events.map(text => ({ type: 'pr', text }));
+}
+
+function checkPrs(previousState, errors, events) {
+  const baseline = !previousState.prsInitialized;
+  let list;
+  try {
+    list = ghApi(`repos/${CONFIG.prRepo}/pulls?state=all&per_page=100&sort=updated&direction=desc`, {
+      paginate: true,
+      slurp: true,
+    });
+    if (!Array.isArray(list)) throw new Error('PR listesi dizi değil');
+  } catch (error) {
+    errors.push({ source: 'prs', message: clean(error.message, 300) });
+    return {
+      prs: previousState.prs || {},
+      prsInitialized: previousState.prsInitialized || false,
+      prsCheckedAt: previousState.prsCheckedAt || null,
+    };
+  }
+
+  const previousPrs = previousState.prs || {};
+  const nextPrs = {};
+  const nowMs = Date.now();
+  let hadDetailError = false;
+
+  for (const raw of list) {
+    if (!raw || raw.number === undefined || raw.number === null) continue;
+    const basic = prBasic(raw);
+    const key = String(basic.number);
+    const prev = previousPrs[key];
+    const fingerprint = prFingerprint(basic);
+    const lastDetailsMs = prev && prev.lastDetailsAt ? Date.parse(prev.lastDetailsAt) : 0;
+    const stale = !lastDetailsMs || nowMs - lastDetailsMs > CONFIG.fullPrRefreshMs;
+    const needsDetails = baseline || !prev || prev.fingerprint !== fingerprint || prev.detailsSynced === false || stale;
+    if (!needsDetails) {
+      // Comments/reviews are unchanged, but an open PR's CI can still move on
+      // its own (new check-run or status), so poll CI every run for open PRs.
+      if (basic.state === 'open' && !basic.merged) {
+        try {
+          const ci = fetchPrCi(basic.headSha);
+          if ((prev.ci || 'none') !== ci) {
+            events.push({ type: 'pr', text: `PR #${basic.number} CI durumu: ${prev.ci || 'none'} -> ${ci}` });
+          }
+          nextPrs[key] = { ...prev, basic, ci, lastCiCheckedAt: nowIso() };
+        } catch (error) {
+          hadDetailError = true;
+          errors.push({ source: `pr#${basic.number}`, message: clean(error.message, 300) });
+          nextPrs[key] = { ...prev, basic };
+        }
+      } else {
+        nextPrs[key] = { ...prev, basic };
+      }
+      continue;
+    }
+    let details;
+    try {
+      details = fetchPrDetails(basic.number, basic.headSha);
+    } catch (error) {
+      hadDetailError = true;
+      errors.push({ source: `pr#${basic.number}`, message: clean(error.message, 300) });
+      if (prev) nextPrs[key] = prev;
+      continue;
+    }
+    if (!baseline) {
+      events.push(...diffPr(prev, basic, details));
+    }
+    nextPrs[key] = {
+      basic,
+      fingerprint,
+      comments: details.comments,
+      reviewComments: details.reviewComments,
+      reviews: details.reviews,
+      ci: details.ci,
+      lastDetailsAt: nowIso(),
+      detailsSynced: true,
+    };
+  }
+
+  if (!baseline) {
+    for (const [key, prev] of Object.entries(previousPrs)) {
+      if (!nextPrs[key] && !list.some(pr => String(pr.number) === key)) {
+        // Keep history for PRs outside the current page rather than dropping it.
+        nextPrs[key] = prev;
+      }
+    }
+  }
+  const initialized = baseline ? !hadDetailError : true;
+  if (baseline && !hadDetailError) {
+    appendLog('INFO', `PR baseline: ${Object.keys(nextPrs).length} PR kaydedildi`);
+  }
+  return {
+    prs: nextPrs,
+    prsInitialized: initialized,
+    prsCheckedAt: nowIso(),
+  };
+}
+
+function loadState() {
+  if (!fs.existsSync(PATHS.state)) return {};
+  const text = fs.readFileSync(PATHS.state, 'utf8');
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error('state.json okunamadı (geçersiz JSON); dosya korunuyor');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('state.json beklenen nesne değil; dosya korunuyor');
+  }
+  return parsed;
+}
+
+function notifyUser(title, body, urgency = 'normal') {
+  const safeTitle = clean(title, 120);
+  const safeBody = String(redact(body)).replace(/\r/g, '').split('\n').map(line => line.slice(0, 300)).join('\n').slice(0, 1400);
+  if (!CONFIG.notify) {
+    appendLog('INFO', `bildirim kapalı: ${safeTitle} | ${clean(safeBody, 300)}`);
+    return;
+  }
+  const result = runCmd('notify-send', [
+    '-a', 'Atmos Upstream Watch',
+    '-u', urgency,
+    '-i', 'dialog-information',
+    safeTitle,
+    safeBody,
+  ], { timeout: 10000 });
+  if (!result.ok) {
+    appendLog('WARN', `notify-send başarısız: ${cmdFailure(result)}`);
+  } else {
+    appendLog('INFO', `bildirim: ${safeTitle}`);
+  }
+}
+
+function buildSummary(state) {
+  const lines = [];
+  const upstream = state.upstream || {};
+  const sync = state.sync || {};
+  const conflict = state.conflict || {};
+  const release = state.release || {};
+  const prs = state.prs || {};
+  const lastRun = state.lastRun || {};
+  const events = state.recentEvents || [];
+  lines.push('# Atmos Upstream Watch — kalıcı özet');
+  lines.push('');
+  lines.push(`Son çalışma: ${localTime(lastRun.at)} (${lastRun.at || 'yok'})`);
+  lines.push(`Durum: ${lastRun.errors && lastRun.errors.length ? `HATA (${lastRun.errors.length})` : 'Tamam'}`);
+  lines.push('');
+  lines.push('## Upstream desktop');
+  lines.push(`- Depo: ${CONFIG.upstreamSlug} (${CONFIG.upstreamUrl})`);
+  lines.push(`- Son commit: ${upstream.sha ? `${shortSha(upstream.sha)} ${upstream.subject || ''}` : 'henüz yok'}`);
+  lines.push(`- Son değişiklik: ${upstream.lastChange || 'henüz yok'}`);
+  if (upstream.lastCommits && upstream.lastCommits.length) {
+    lines.push('- Son commitler:');
+    for (const commit of upstream.lastCommits.slice(0, 10)) lines.push(`  - ${commit}`);
+  }
+  lines.push('');
+  lines.push('## Origin desktop senkronizasyonu');
+  lines.push(`- Depo: ${CONFIG.originSlug} (${CONFIG.originUrl})`);
+  lines.push(`- Durum: ${sync.status || 'henüz yok'}`);
+  lines.push(`- Ayrıntı: ${sync.detail || 'yok'}`);
+  lines.push(`- Doğrulandı: ${sync.verified ? `evet (${localTime(sync.verifiedAt)})` : 'hayır'}`);
+  lines.push('- Kural: yalnız doğru depo + fast-forward; başka dal/checkout değiştirilmez.');
+  lines.push('');
+  lines.push('## Atmos Files sürümü');
+  lines.push(`- desktop-latest/index.json: ${release.version || 'henüz okunamadı'}`);
+  lines.push(`- Baseline sürüm: ${release.baselineVersion || 'yok'}`);
+  lines.push(`- Son tetiklenen sürüm: ${release.triggeredVersion || 'yok'}`);
+  lines.push(`- Tetikleyici durumu: ${release.triggerState || 'yok'}${release.lastTriggeredAt ? ` (${localTime(release.lastTriggeredAt)})` : ''}`);
+  if (release.lastTriggerError) lines.push(`- Son tetikleme hatası: ${release.lastTriggerError}`);
+  lines.push(`- Güncelleme servisi: ${CONFIG.updateService} (yalnız baseline sonrası yeni sürümde başlatılır)`);
+  lines.push('');
+  lines.push('## Yerel atmos-files çatışma kontrolü');
+  const preference = CONFIG.devBranches.map(branch => `origin/${branch}`).join(' → ');
+  if (conflict.devBranch) {
+    const mode = conflict.fallback
+      ? ` (fallback; origin/${conflict.preferredBranch || CONFIG.devBranches[0]} henüz yok)`
+      : ' (öncelikli)';
+    lines.push(`- Geliştirme dalı: origin/${conflict.devBranch}${conflict.devSha ? ` @ ${shortSha(conflict.devSha)}` : ''}${mode}`);
+  } else {
+    lines.push(`- Geliştirme dalı: henüz seçilemedi (tercih: ${preference})`);
+  }
+  lines.push(`- Tercih sırası: ${preference}`);
+  lines.push(`- Upstream: desktop${conflict.upstreamSha ? ` @ ${shortSha(conflict.upstreamSha)}` : ''}`);
+  if (conflict.checkedAt) {
+    lines.push(`- Sonuç: ${conflict.clean ? 'TEMİZ' : `ÇATIŞMA (${conflict.conflicts.length} dosya)`}`);
+    if (!conflict.clean && conflict.conflicts.length) {
+      for (const file of conflict.conflicts.slice(0, 30)) lines.push(`  - ${file}`);
+      if (conflict.conflicts.length > 30) lines.push(`  - … +${conflict.conflicts.length - 30} dosya`);
+    }
+    lines.push(`- Kontrol zamanı: ${localTime(conflict.checkedAt)}`);
+  } else {
+    lines.push('- Sonuç: henüz kontrol edilemedi');
+  }
+  lines.push(`- Yöntem: ${conflict.method || 'git merge-tree --write-tree --name-only (bare önbellek; checkout yazılmaz)'}`);
+  lines.push('- Kendi kendine merge edilmez; çatışma yalnız bildirilir.');
+  lines.push('');
+  lines.push(`## PR'lar (${CONFIG.prRepo})`);
+  const prEntries = Object.values(prs).sort((a, b) => b.basic.number - a.basic.number);
+  if (!prEntries.length) {
+    lines.push('- Henüz PR verisi yok.');
+  } else {
+    lines.push('| PR | Başlık | Durum | Merge | CI | Güncelleme |');
+    lines.push('|---|---|---|---|---|---|');
+    for (const entry of prEntries) {
+      const b = entry.basic;
+      const title = String(b.title || '').replace(/\|/g, '\\|').replace(/\s+/g, ' ').slice(0, 90);
+      const stateText = `${b.state}${b.draft ? ' (taslak)' : ''}`;
+      const mergeText = b.merged ? `evet ${shortSha(b.mergeCommitSha)}` : 'hayır';
+      lines.push(`| #${b.number} | ${title} | ${stateText} | ${mergeText} | ${entry.ci || 'none'} | ${localTime(b.updatedAt)} |`);
+    }
+  }
+  lines.push('');
+  lines.push('## Son olaylar');
+  if (!events.length) {
+    lines.push('- Henüz olay yok.');
+  } else {
+    for (const event of events.slice(-25).reverse()) {
+      lines.push(`- ${localTime(event.at)} — ${event.text}`);
+    }
+  }
+  lines.push('');
+  lines.push('## Bu çalışmadaki hatalar / uyarılar');
+  const currentErrors = lastRun.errors || [];
+  if (!currentErrors.length) {
+    lines.push('- Yok.');
+  } else {
+    for (const error of currentErrors) lines.push(`- ${error.source}: ${error.message}`);
+  }
+  lines.push('');
+  lines.push('## Dosyalar');
+  lines.push(`- Özet: ${displayPath(PATHS.summary)}`);
+  lines.push(`- Log: ${displayPath(PATHS.log)}`);
+  lines.push(`- Durum: ${displayPath(PATHS.state)}`);
+  lines.push(`- Bare önbellek: ${displayPath(PATHS.cache)}`);
+  lines.push('');
+  return `${lines.join('\n')}`;
+}
+
+function updateErrorState(previous, errors, nowMs) {
+  if (!errors.length) {
+    return { state: { key: null, count: 0, lastNotifiedAt: null }, notify: false, message: '' };
+  }
+  const key = errors.map(error => `${error.source}:${error.message}`).sort().join('\n');
+  const previousState = previous || {};
+  const same = previousState.key === key;
+  const lastMs = previousState.lastNotifiedAt ? Date.parse(previousState.lastNotifiedAt) : 0;
+  const shouldNotify = !same || !lastMs || nowMs - lastMs >= CONFIG.errorCooldownMs;
+  const count = same ? (Number(previousState.count) || 0) + 1 : 1;
+  return {
+    state: {
+      key,
+      count,
+      lastNotifiedAt: shouldNotify ? new Date(nowMs).toISOString() : previousState.lastNotifiedAt,
+      lastMessage: errors.map(error => `${error.source}: ${error.message}`).join('; ').slice(0, 500),
+    },
+    notify: shouldNotify,
+    message: errors.map(error => `${error.source}: ${error.message}`).join('\n'),
+  };
+}
+
+function notifyFatal(message) {
+  const text = clean(message, 400);
+  let previous = null;
+  try { previous = JSON.parse(fs.readFileSync(PATHS.fatal, 'utf8')); } catch { /* first fatal */ }
+  const nowMs = Date.now();
+  const same = previous && previous.key === text;
+  const lastMs = previous && previous.at ? Date.parse(previous.at) : 0;
+  if (same && lastMs && nowMs - lastMs < CONFIG.errorCooldownMs) {
+    appendLog('WARN', 'ölümcül hata bildirimi tekrarı bastırıldı');
+    return;
+  }
+  try {
+    mkdirp(CONFIG.dataDir);
+    atomicWrite(PATHS.fatal, JSON.stringify({ key: text, at: new Date(nowMs).toISOString() }, null, 2) + '\n');
+  } catch { /* best effort */ }
+  notifyUser('Atmos Upstream Watch hatası', text, 'critical');
+}
+
+function processAlive(pid) {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    // EPERM means the process exists but belongs to another user.
+    return Boolean(error && error.code === 'EPERM');
+  }
+}
+
+function lockOwnerPid() {
+  try {
+    const raw = fs.readFileSync(path.join(PATHS.lock, 'pid'), 'utf8').trim();
+    if (!/^\d+$/.test(raw)) return { state: 'invalid' };
+    const pid = Number(raw);
+    if (!Number.isSafeInteger(pid) || pid <= 0) return { state: 'invalid' };
+    return { state: 'valid', pid };
+  } catch (error) {
+    if (error && error.code === 'ENOENT') return { state: 'missing' };
+    return { state: 'unreadable' };
+  }
+}
+
+function acquireLock() {
+  mkdirp(CONFIG.dataDir);
+  const pidFile = path.join(PATHS.lock, 'pid');
+  const recovery = `${PATHS.lock}.recover`;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    try {
+      fs.mkdirSync(PATHS.lock);
+      try {
+        fs.writeFileSync(pidFile, `${process.pid}\n`, { mode: 0o600 });
+      } catch (error) {
+        try { fs.rmSync(PATHS.lock, { recursive: true, force: true }); } catch { /* best effort */ }
+        throw error;
+      }
+      return true;
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+    }
+    // Serialize stale-lock recovery with a short-lived mutex so two contenders
+    // cannot inspect the same stale lock and one delete the other's fresh lock.
+    let gotRecovery = false;
+    try {
+      fs.mkdirSync(recovery);
+      gotRecovery = true;
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      try {
+        const ageMs = Date.now() - fs.statSync(recovery).mtimeMs;
+        if (ageMs >= CONFIG.lockGraceMs) {
+          fs.rmSync(recovery, { recursive: true, force: true });
+          continue;
+        }
+      } catch { /* recovery vanished; retry */ }
+      return false;
+    }
+    if (gotRecovery) {
+      try {
+        const owner = lockOwnerPid();
+        let stale = false;
+        if (owner.state === 'valid') {
+          // A live owner keeps the lock regardless of how long it has run.
+          stale = !processAlive(owner.pid);
+        } else {
+          // The pid file may not be written yet (mkdir -> write window). Treat a
+          // young lock as held; only recover locks that stayed incomplete.
+          try {
+            const ageMs = Date.now() - fs.statSync(PATHS.lock).mtimeMs;
+            stale = ageMs >= CONFIG.lockGraceMs;
+          } catch {
+            stale = true; // lock disappeared meanwhile
+          }
+        }
+        if (!stale) return false;
+        try { fs.rmSync(PATHS.lock, { recursive: true, force: true }); } catch { /* best effort */ }
+      } finally {
+        try { fs.rmSync(recovery, { recursive: true, force: true }); } catch { /* best effort */ }
+      }
+    }
+  }
+  return false;
+}
+
+function releaseLock() {
+  try {
+    const owner = lockOwnerPid();
+    if (owner.state === 'valid' && owner.pid !== process.pid) return;
+    fs.rmSync(PATHS.lock, { recursive: true, force: true });
+  } catch { /* best effort */ }
+}
+
+function runOnce() {
+  mkdirp(CONFIG.dataDir);
+  if (!acquireLock()) {
+    appendLog('INFO', 'önceki çalışma sürüyor; bu tur atlandı');
+    return 0;
+  }
+  const startedMs = Date.now();
+  try {
+    const state = loadState();
+    ensureCache();
+
+    const errors = [];
+    const events = [];
+    const identity = checkRepoIdentity();
+    if (identity.issues.length) {
+      errors.push({ source: 'repo', message: identity.issues.join('; ') });
+    }
+
+    const upstreamBaseline = state.upstream || null;
+    const nextUpstream = checkUpstream(identity, upstreamBaseline, errors, events);
+    const upstreamFresh = Boolean(nextUpstream);
+    const upstreamSha = upstreamFresh ? nextUpstream.sha : null;
+
+    const syncBaseline = !state.sync;
+    const nextSync = upstreamFresh
+      ? syncOrigin(identity, upstreamSha, state.sync || null, syncBaseline, errors, events)
+      : (state.sync || null);
+    const nextConflict = upstreamFresh
+      ? checkConflict(identity, upstreamSha, state.conflict || null, errors, events)
+      : (state.conflict || null);
+    const nextRelease = checkRelease(state.release || null, errors, events);
+    const prResult = checkPrs({
+      prs: state.prs || {},
+      prsInitialized: state.prsInitialized || false,
+      prsCheckedAt: state.prsCheckedAt || null,
+    }, errors, events);
+
+    const nowMs = Date.now();
+    const now = new Date(nowMs).toISOString();
+    const recentEvents = [...(state.recentEvents || [])];
+    for (const event of events) recentEvents.push({ at: now, type: event.type, text: clean(event.text, 500) });
+    const errorResult = updateErrorState(state.errorState, errors, nowMs);
+
+    const nextState = {
+      version: 1,
+      lastRun: {
+        at: now,
+        durationMs: nowMs - startedMs,
+        errors,
+      },
+      upstream: nextUpstream || state.upstream || null,
+      sync: nextSync || state.sync || null,
+      conflict: nextConflict || state.conflict || null,
+      release: nextRelease || state.release || null,
+      prs: prResult.prs,
+      prsInitialized: prResult.prsInitialized,
+      prsCheckedAt: prResult.prsCheckedAt,
+      errorState: errorResult.state,
+      recentEvents: recentEvents.slice(-MAX_EVENTS),
+    };
+
+    const summary = buildSummary(nextState);
+    atomicWrite(PATHS.summary, summary, 0o644);
+    atomicWrite(PATHS.state, JSON.stringify(nextState, null, 2) + '\n', 0o600);
+
+    if (events.length) {
+      const lines = events.map(event => `• ${event.text}`);
+      const body = lines.slice(0, 12).join('\n') + (lines.length > 12 ? `\n… +${lines.length - 12} değişiklik` : '');
+      const urgency = events.some(event => event.type === 'conflict') ? 'critical' : 'normal';
+      notifyUser(`Atmos izleyici: ${events.length} değişiklik`, body, urgency);
+    }
+    if (errors.length) {
+      for (const error of errors) appendLog('ERROR', `${error.source}: ${error.message}`);
+      if (errorResult.notify) {
+        notifyUser('Atmos izleyici hatası', errorResult.message, 'critical');
+      } else {
+        appendLog('WARN', `hata bildirimi tekrarı bastırıldı (${errorResult.state.count}. tekrar)`);
+      }
+    }
+    appendLog('INFO', `tur tamamlandı: ${events.length} olay, ${errors.length} hata, ${nowMs - startedMs} ms`);
+    return 0;
+  } catch (error) {
+    const message = clean(error && error.message ? error.message : String(error), 500);
+    appendLog('ERROR', `ölümcül: ${message}`);
+    notifyFatal(message);
+    return 1;
+  } finally {
+    releaseLock();
+  }
+}
+
+function printHelp() {
+  process.stdout.write(`Atmos Upstream Watch
+
+Kullanım:
+  atmos-upstream-watch [run]     Tek tur izleme çalıştırır (systemd timer bunu çağırır)
+  atmos-upstream-watch status    Kalıcı özeti yazdırır
+  atmos-upstream-watch --help    Bu yardımı yazdırır
+
+Veri dizini: ${CONFIG.dataDir}
+  summary.md   kalıcı okunabilir özet
+  watch.log    zaman damgalı log
+  state.json   son görülen commit/sürüm/PR/yorum kimlikleri
+  repo.git     bare önbellek (checkout yok)
+
+Geliştirme dalı tercihi: ${CONFIG.devBranches.map(branch => `origin/${branch}`).join(' → ')}
+  (origin/atmos-files yoksa origin/feat/atmos-files'a düşer).
+
+Ortam değişkenleri: ATMOS_WATCH_DATA_DIR, ATMOS_WATCH_NOTIFY=0,
+ATMOS_WATCH_ORIGIN_URL, ATMOS_WATCH_UPSTREAM_URL, ATMOS_WATCH_DEV_BRANCHES
+(virgülle sıralı; ATMOS_WATCH_DEV_BRANCH tek dal için),
+ATMOS_WATCH_UPDATE_SERVICE, ATMOS_WATCH_RELEASE_INDEX_URL.
+`);
+}
+
+function main() {
+  const command = process.argv[2] || 'run';
+  if (command === '--help' || command === '-h' || command === 'help') {
+    printHelp();
+    return 0;
+  }
+  if (command === 'status') {
+    if (fs.existsSync(PATHS.summary)) {
+      process.stdout.write(fs.readFileSync(PATHS.summary, 'utf8'));
+    } else {
+      process.stdout.write(`Henüz özet yok: ${PATHS.summary}\n`);
+    }
+    return 0;
+  }
+  if (command === 'run') return runOnce();
+  process.stderr.write(`Bilinmeyen komut: ${command}\n`);
+  printHelp();
+  return 2;
+}
+
+process.exitCode = main();

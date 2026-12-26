@@ -1,0 +1,1 @@
+Created symlink '$HOME/.config/systemd/user/timers.target.wants/atmos-upstream-watch.timer' → '$HOME/.config/systemd/user/atmos-upstream-watch.timer'.

@@ -25,8 +25,12 @@ install -m 0755 "$ROOT/atmos-files" "$BIN"
 install -m 0644 "$ROOT/files-standalone.js" "$DATA_DIR/files-standalone.js"
 install -m 0755 "$ROOT/filemanager1-dbus.py" "$DATA_DIR/filemanager1-dbus.py"
 install -m 0644 "$ROOT/atmos-files-icon.png" "$DATA_DIR/atmos-files-icon.png"
-install -m 0755 "$ROOT/patch-files-app.py" "$ROOT/patch-files-open.py" "$ROOT/patch-files-terminal.py" "$DATA_DIR/"
+install -m 0755 "$ROOT/patch-files-open.py" "$DATA_DIR/"
+install -m 0644 "$ROOT/verify-release.cjs" "$ROOT/verify-candidate.cjs" "$ROOT/trusted-keys.json" "$DATA_DIR/"
 install -m 0644 "$ROOT/patches/atmos-bitlocker.patch" "$DATA_DIR/patches/atmos-bitlocker.patch"
+# 2.0.26 ships the terminal menu and respects the desktop default image viewer;
+# remove the old local patch scripts if an earlier install left them behind.
+rm -f "$DATA_DIR/patch-files-app.py" "$DATA_DIR/patch-files-terminal.py"
 install -m 0644 "$ROOT/atmos-files.svg" "$ICON"
 
 render "$ROOT/templates/atmos-files.desktop.in" > "$APP_DIR/atmos-files.desktop"

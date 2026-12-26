@@ -1,0 +1,52 @@
+$ timeout 6s env -u DISPLAY -u WAYLAND_DISPLAY XDG_CONFIG_HOME=<isolated> $HOME/.local/bin/atmos-files --fg --ozone-platform=headless
+exit=124 (124 = still running when timeout expired; no window on the real display)
+
+isolated profile files:
+config/atmos-files/declarative_performance_observer.db
+config/atmos-files/declarative_performance_observer.db-journal
+config/atmos-files/DIPS
+config/atmos-files/DIPS-wal
+config/atmos-files/files-prefs.json
+config/atmos-files/Trust Tokens
+config/atmos-files/Trust Tokens-journal
+out.log
+
+isolated files-prefs.json:
+{
+  "format": 1,
+  "hidden": false,
+  "sort": {
+    "key": "name",
+    "descending": false
+  },
+  "handler": {
+    "on": false,
+    "previous": null
+  },
+  "index": {
+    "on": false,
+    "includeRepos": false,
+    "fts": false,
+    "hidden": false
+  },
+  "preview": {
+    "on": true,
+    "width": 440
+  },
+  "list": {
+    "row": 30,
+    "columns": {}
+  },
+  "last": "$HOME"
+}
+log head (headless GPU warnings only):
+[532155:1226/213302.202129:ERROR:ui/gl/angle_platform_impl.cc:48] Display.cpp:1115 (initialize): ANGLE Display::initialize error 12289: Could not open the default X display.
+ERR: Display.cpp:1115 (initialize): ANGLE Display::initialize error 12289: Could not open the default X display.
+[532155:1226/213302.202254:ERROR:ui/gl/egl_util.cc:92] EGL Driver message (Critical) eglInitialize: Could not open the default X display.
+
+leftover Atmos processes after timeout:
+none
+
+real profile vs backup:
+files-prefs.json identical
+window-state.json identical

@@ -13,7 +13,8 @@ from the upstream Atmos desktop package.
 | `~/.local/share/atmos-files/files-standalone.js` | `files-standalone.js` | Electron main entry: one window, own profile, window state, CLI targets |
 | `~/.local/share/atmos-files/filemanager1-dbus.py` | `filemanager1-dbus.py` | `org.freedesktop.FileManager1` service for `ShowFolders`, `ShowItems` and `ShowItemProperties` |
 | `~/.local/share/atmos-files/atmos-files-icon.png` | `atmos-files-icon.png` | AppImage and window icon |
-| `~/.local/share/atmos-files/patch-files-*.py`, `patches/` | same names | Local patches applied to each extracted release |
+| `~/.local/share/atmos-files/patch-files-open.py`, `patches/` | same names | Local patches applied to each extracted release |
+| `~/.local/share/atmos-files/verify-release.cjs`, `verify-candidate.cjs`, `trusted-keys.json` | same names | Signed-index verification and candidate behavior test gate |
 | `~/.local/share/applications/atmos-files.desktop` | `templates/atmos-files.desktop.in` | Application entry registering `inode/directory` |
 | `~/.local/share/dbus-1/services/org.freedesktop.FileManager1.service` | `templates/org.freedesktop.FileManager1.service.in` | D-Bus activation for the file manager service |
 | `~/.local/share/icons/hicolor/scalable/apps/atmos-files.svg` | `atmos-files.svg` | Launcher icon |
@@ -34,6 +35,9 @@ atmos-files update --force
 The installer only copies files. Selecting Atmos Files as the default file
 manager, reloading the desktop database and fetching the first release are
 left as explicit steps so an existing file manager keeps working until then.
+The update service runs with systemd sandboxing and can write only to
+`~/.local/share/atmos-files` (plus its private temporary directory); the timer
+definition is unchanged.
 
 ## Commands
 
@@ -47,11 +51,31 @@ atmos-files uninstall
 
 - `--select` asks the running window to show the file's folder and select it
   (used by `ShowItems` and `ShowItemProperties`).
-- `update` reads `<release-base>/index.json`, downloads the Linux x64
-  AppImage, checks its SHA-256, extracts it with `--appimage-extract`, appends
-  the local patches, rewrites `package.json` to start `core/files-standalone.js`
-  and atomically switches the `current` symlink. The previous version stays
-  available for `rollback`.
+- `update` holds `flock` on `~/.local/share/atmos-files/update.lock` for the
+  whole run; a second concurrent run logs that another update is in progress
+  and exits without touching the installation. It reads
+  `<release-base>/index.json`, verifies its Ed25519 signature against
+  `trusted-keys.json` (`verify-release.cjs`), downloads the listed Linux x64
+  AppImage, checks its size and SHA-256, extracts it with
+  `--appimage-extract`, applies the local patches, rewrites `package.json` to
+  start `core/files-standalone.js`, and runs syntax checks plus
+  `verify-candidate.cjs` (AppImage and BitLocker behavior) on the staged
+  candidate. The candidate is installed into a uniquely named directory
+  (`versions/<version>.<unique>` when that version directory already exists);
+  `current` is replaced with a uniquely named temporary symlink plus atomic
+  rename, and `VERSION` is replaced with a unique temporary file plus atomic
+  rename. If any activation step or post-activation consistency check fails,
+  the previous `current`/`VERSION` are restored and the new directory and
+  temporary files are cleaned up. The previous version stays available for
+  `rollback`; a forced reinstall of the same version keeps the previous
+  same-version directory and never moves or deletes a directory in use by a
+  running Atmos Files process.
+- `rollback` takes the same `update.lock` `flock` as `update` (failing without
+  changing anything while an update holds it) and switches `current`/`VERSION`
+  with the same atomic rename and restore-on-failure logic.
+- Any failure leaves the active version unchanged, cleans the staging
+  directory, writes the reason to `update.log`, and sends a desktop
+  notification when `--notify` was given (the systemd service passes it).
 - `uninstall` removes the installed files and stops the update timer;
   preferences in `~/.config/atmos-files` are kept.
 
@@ -62,15 +86,17 @@ into the standalone process. It is also passed `--ozone-platform-hint=auto`.
 
 ## Local patches
 
-Until the individual pull requests land upstream, `atmos-files update` applies
-these patches to every downloaded release:
+`atmos-files update` applies these patches to every downloaded release:
 
 | Patch | Change |
 |---|---|
-| `patch-files-app.py` | Double-clicked images open in the desktop default image viewer; videos stay in Atmos Viewer |
 | `patch-files-open.py` | AppImage files open with their registered installer instead of being refused as programs |
-| `patch-files-terminal.py` | **Open Terminal Here** in the folder background menu (Konsole or Alacritty) |
 | `patches/atmos-bitlocker.patch` | Locked BitLocker volumes are offered in the sidebar and unlocked before mounting |
+
+Atmos Files 2.0.26 already ships the terminal menu and honors the desktop
+default image viewer for image files, so the old `patch-files-app.py` and
+`patch-files-terminal.py` scripts are no longer needed; `install.sh` removes
+leftover copies from earlier installs.
 
 A local patch that no longer applies makes the update fail before switching
 `current`, so a half-patched release is never activated. These patches mirror
@@ -82,14 +108,31 @@ change is part of the released AppImage.
 - Chromium/Electron profile: `~/.config/atmos-files` (preferences, window
   state, caches). On first start `files-prefs.json` turns on the right-hand
   preview panel.
-- Extracted releases: `~/.local/share/atmos-files/versions/<version>` with
-  `current` symlinked to the active one.
+- Extracted releases: `~/.local/share/atmos-files/versions/<version>` (or a
+  unique `versions/<version>.<suffix>` directory after a forced reinstall of
+  the same version) with `current` symlinked to the active one. Pruning keeps
+  the active and previous directories plus any directory referenced by a
+  running Atmos Files process.
 - Logs: `~/.local/share/atmos-files/update.log` and `app.log`.
 
 ## Tests
 
 `linux/tests/atmos-files-standalone.test.cjs` (run by `npm run test:linux`)
-checks the launcher and D-Bus script syntax, renders the installer into a
-temporary home, verifies every installed file and the substituted paths, and
-confirms that `atmos-files --fg` clears AppImage variables before starting a
-version.
+checks the launcher, verifier and D-Bus script syntax, renders the installer
+into a temporary home, verifies every installed file and the substituted
+paths, and confirms that `atmos-files --fg` clears AppImage variables before
+starting a version. It also signs test release indexes, covers index
+signature/SHA-256/behavior-gate failures and notifications, verifies the
+concurrency lock skips a second update, and checks atomic switching, rollback,
+same-version `--force` unique directories and running-version retention,
+activation-failure restoration (current/VERSION/temp cleanup), rollback
+locking and restore-on-failure. It also applies the real
+`patches/atmos-bitlocker.patch` to the upstream 2.0.26 source tree and runs
+BitLocker behavior checks when that tree is available (set
+`ATMOS_FILES_REAL_APP` to its `resources/app` path, defaulting to the
+downloaded candidate under `/tmp/opencode`; otherwise that test is skipped).
+
+`atmos-files update` verifies the upstream `desktop-latest` index with the
+Atmos release key in `trusted-keys.json` (`id e1203f33c49abf80`, mirrored
+from `core/trusted-keys.json`). Update tests and real-device evidence are kept
+under `docs/evidence/atmos-files-update/`.

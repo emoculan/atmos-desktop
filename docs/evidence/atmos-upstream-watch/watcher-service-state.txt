@@ -1,0 +1,5 @@
+ActiveState=inactive
+Result=success
+ExecMainStartTimestamp=Sat 2026-12-26 21:39:58 +03
+ExecMainExitTimestamp=Sat 2026-12-26 21:40:07 +03
+ExecMainStatus=0

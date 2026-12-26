@@ -1,0 +1,20 @@
+✔ the launcher, runner and D-Bus service are syntactically valid (75.807806ms)
+✔ install.sh renders the desktop entry, D-Bus service, systemd unit and patches into a temporary home (13.632663ms)
+✔ atmos-files --fg clears AppImage variables and hands paths to the installed version (16.717605ms)
+✔ verify-release.cjs accepts a trusted signature and rejects tampering or revoked keys (71.532432ms)
+✔ verify-candidate.cjs gates AppImage and BitLocker behavior (69.531567ms)
+✔ update verifies the signed index and SHA-256, gates candidate behavior, switches and keeps rollback (336.192339ms)
+✔ update skips when another update holds the lock (2019.239903ms)
+✔ update fails closed and notifies on signature, SHA-256 and candidate behavior failures (423.560278ms)
+✔ same-version --force uses unique directories and keeps running and previous versions (1072.580595ms)
+✔ activation failures roll back current, VERSION and temporary files (870.056976ms)
+✔ rollback uses the same lock as update and restores on activation failure (2357.643321ms)
+✔ the real BitLocker patch applies to the 2.0.26 upstream tree and passes behavior checks (116.21608ms)
+ℹ tests 12
+ℹ suites 0
+ℹ pass 12
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 7480.576646

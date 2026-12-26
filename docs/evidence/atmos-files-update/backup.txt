@@ -1,0 +1,26 @@
+$ BACKUP=$HOME/.local/share/atmos-files/backups/pre-2.0.26-20261226-213026
+drwxr-xr-x 100 systemd
+drwxr-xr-x 374
+drwxr-xr-x 42 patches
+drwxr-xr-x 42 patches-dir
+drwxr-xr-x 66 config
+-rw------- 401 config/files-prefs.json
+-rw-r--r-- 1013 update.log
+-rw-r--r-- 108 config/window-state.json
+-rw-r--r-- 13052 files-standalone.js
+-rw-r--r-- 185 systemd/atmos-files-update.timer
+-rw-r--r-- 20042 patches/atmos-bitlocker.patch
+-rw-r--r-- 20042 patches-dir/atmos-bitlocker.patch
+-rw-r--r-- 243 systemd/atmos-files-update.service
+-rw-r--r-- 48 state.txt
+-rw-r--r-- 7922 atmos-files-icon.png
+-rw-r--r-- 7 VERSION
+-rwxr-xr-x 1043 patch-files-app.py
+-rwxr-xr-x 1463 patch-files-open.py
+-rwxr-xr-x 2041 filemanager1-dbus.py
+-rwxr-xr-x 5023 patch-files-terminal.py
+-rwxr-xr-x 9931 atmos-files
+
+$ cat "$BACKUP/state.txt"
+current=versions/2.0.25
+versions=2.0.24 2.0.25

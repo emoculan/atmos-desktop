@@ -1,0 +1,23 @@
+--- origin yazma izni (gh api, salt okunur) ---
+{"full_name":"emoculan/atmos-desktop","permissions":{"admin":true,"maintain":true,"pull":true,"push":true,"triage":true}}
+--- git credential helper (sır içermez) ---
+
+!/usr/bin/gh auth git-credential
+--- gerçek fast-forward sync ---
+systemd servis turu 2026-12-26 21:39:58 +03: upstream 9b01793 -> ca41a73
+log: Origin desktop fast-forward: 9b01793 -> ca41a73
+log: origin/desktop senkron edildi: 9b01793 -> ca41a73 (fast-forward)
+{
+  "status": "synced",
+  "originSha": "9b01793e3b762f14b70eafa3d1efc4dfe1d9c234",
+  "upstreamSha": "ca41a7352cf78c834d4356a6c8cfcd53f367b402",
+  "verified": true,
+  "verifiedAt": "2026-12-26T18:40:03.148Z"
+}
+--- uzak desktop uçları (ls-remote) ---
+origin   ca41a7352cf78c834d4356a6c8cfcd53f367b402	refs/heads/desktop
+upstream ca41a7352cf78c834d4356a6c8cfcd53f367b402	refs/heads/desktop
+feat/atmos-files ed3d1e2e0a4d165efc0b0fb3176907182c00d6b4	refs/heads/feat/atmos-files
+--- kontrollü FF / non-FF testleri ---
+✔ baseline syncs fast-forward, detects conflict, suppresses repeats and triggers update only after baseline (1035.362233ms)
+✔ origin sync refuses non-fast-forward divergence and reports it once (712.966173ms)

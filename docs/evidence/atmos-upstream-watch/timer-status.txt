@@ -1,0 +1,7 @@
+enabled
+active
+NEXT                        LEFT LAST PASSED UNIT                       ACTIVATES
+Sat 2026-12-26 21:46:11 +03 6min -         - atmos-upstream-watch.timer atmos-upstream-watch.service
+
+1 timers listed.
+Pass --all to see loaded but inactive timers, too.
