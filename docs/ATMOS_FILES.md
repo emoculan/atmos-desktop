@@ -13,7 +13,10 @@ view of them, so every other program keeps working.
   and it asks first.
 - Nothing is overwritten without asking, and Ctrl+Z undoes a rename, move, copy
   or delete.
-- Opening a program or a script never runs it.
+- Opening a program or a script never runs it. AppImage packages are the
+  exception only in that a registered package installer (for example CachyOS
+  Package Installer) is offered to open them; Files never executes the
+  AppImage itself.
 
 ## Where the code is
 
@@ -76,6 +79,14 @@ default image application — Gwenview on KDE Plasma, for example — instead of
 the built-in viewer. Videos keep opening in Atmos Viewer. Space quick look,
 the preview panel and **Open with… → Atmos Viewer** still use the built-in
 viewer for images.
+
+## AppImage packages
+
+`application/vnd.appimage`, `application/x-iso9660-appimage` and
+`application/x-appimage` are treated as packages rather than directly runnable
+programs. **Open with…** lists the apps `gio` has registered for them (CachyOS
+Package Installer, for instance), and double-clicking hands the file to the
+registered handler. Other programs, launchers and scripts stay refused.
 
 ## Limits
 
