@@ -120,6 +120,11 @@ test('a folder row redraws with its shared measurement, including a known empty 
   made.setState({});
   dom.runFrames();
   assert.equal(size.textContent, '…');
+  item.folderLowerBound = 4096;
+  made.setState({});
+  dom.runFrames();
+  assert.equal(size.textContent, '≥ 4.0 KB');
+  delete item.folderLowerBound;
   item.folderPending = false;
   item.folderInfo = { bytes: 0, capped: false, unreadable: 0 };
   made.setState({});

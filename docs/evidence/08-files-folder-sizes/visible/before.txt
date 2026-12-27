@@ -1,0 +1,46 @@
+✖ a large sibling cannot evict a requested total, and a deep write still invalidates it (52.925308ms)
+✖ a local worker finishes past 20,000 entries and reuses the complete total on return (169.590118ms)
+ℹ tests 2
+ℹ suites 0
+ℹ pass 0
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 279.049773
+
+✖ failing tests:
+
+test at core/system/files/host/files-folder-workers.test.cjs:55:1
+✖ a large sibling cannot evict a requested total, and a deep write still invalidates it (52.925308ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+  undefined !== 3
+
+      at TestContext.<anonymous> (./core/system/files/host/files-folder-workers.test.cjs:67:12)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: 3,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at core/system/files/host/files-folder-workers.test.cjs:74:1
+✖ a local worker finishes past 20,000 entries and reuses the complete total on return (169.590118ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+  true !== false
+
+      at TestContext.<anonymous> (./core/system/files/host/files-folder-workers.test.cjs:84:12)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: true,
+    expected: false,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

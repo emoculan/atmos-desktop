@@ -1,6 +1,7 @@
 'use strict';
 const { Worker, isMainThread, parentPort, workerData } = require('node:worker_threads');
 const { availableParallelism } = require('node:os');
+const { dirname } = require('node:path').posix;
 const P = require('./files-paths.cjs');
 
 // Keep local metadata loops off the Electron event loop and the shared libuv
@@ -29,10 +30,11 @@ function createFolderWorkers({ mountFor, mounts, heavy, onDirty, limit = Math.mi
     lane.stop = stop;
     thread.on('error', () => { disabled = true; stop(); });
     thread.on('exit', stop);
-    thread.on('message', ({ id, info, records, error, dirty }) => {
+    thread.on('message', ({ id, info, records, error, dirty, progress }) => {
       if (dirty) { if (!closed) onDirty?.(dirty); return; }
       const call = calls.get(id);
       if (!call) return;
+      if (progress !== undefined) { call.onProgress?.(progress); return; }
       calls.delete(id);
       clearTimeout(call.timeout);
       if (error) call.reject(Object.assign(new Error('Folder measurement failed'), { code: error }));
@@ -45,7 +47,7 @@ function createFolderWorkers({ mountFor, mounts, heavy, onDirty, limit = Math.mi
     });
     return lane;
   }
-  function run(where, priority) {
+  function run(where, priority, onProgress) {
     if (closed || disabled || heavy() || !LOCAL.has(mountFor(where)?.fsType)) return null;
     let lane = [...pool].sort((a, b) => a.calls.size - b.calls.size)[0];
     if (!lane || (lane.calls.size && pool.size < limit)) {
@@ -75,7 +77,7 @@ function createFolderWorkers({ mountFor, mounts, heavy, onDirty, limit = Math.mi
         reject(Object.assign(new Error('Folder timed out'), { code: 'ETIMEDOUT' }));
         stop();
       }, 30000);
-      calls.set(id, { resolve, reject, timeout });
+      calls.set(id, { resolve, reject, timeout, onProgress });
       thread.postMessage({ id, where, priority, watch: !!onDirty });
     });
     return { promise, control(value) { if (calls.has(id)) thread.postMessage({ id, priority: value }); } };
@@ -94,7 +96,11 @@ function serve() {
   const { createFolderInfo } = require('./files-folder-info.cjs');
   const owner = { key: 1 };
   const results = new Map();
-  let points = [], busy = false;
+  let points = new Set(), busy = false;
+  function mountOf(where) {
+    while (!points.has(where) && where !== '/') where = dirname(where);
+    return points.has(where) ? where : null;
+  }
   // Short-lived, non-recursive watches only for already measured local
   // directories. Release each on its first change or worker retirement.
   // If the watch budget is exhausted, normal revalidation still applies.
@@ -130,24 +136,30 @@ function serve() {
         return { read: () => dir.readSync(), close: () => dir.closeSync() };
       },
     },
-    gate: createGate(), policy: P.createPolicy(), current: () => {},
-    mountOf: where => points.find(p => P.isInside(where, p)) ?? null,
-    heavy: () => busy, measured: (where, records) => results.set(where, records),
+    localWorker: true, gate: createGate(), policy: P.createPolicy(), current: () => {},
+    mountOf, heavy: () => busy,
+    measured(where, records, children) {
+      const rows = new Map(children);
+      if (records.has(where)) rows.set(where, records.get(where));
+      results.set(where, { rows, watches: [...records.keys()].slice(-128) });
+    },
   });
   parentPort.on('message', async msg => {
-    if ('points' in msg) { points = msg.points.sort((a, b) => b.length - a.length); return; }
+    if ('points' in msg) { points = new Set(msg.points); return; }
     if ('busy' in msg) { busy = msg.busy; return; }
     if ('invalidate' in msg) { sizes.invalidate(msg.invalidate); return; }
     const { id, where, priority } = msg;
     if (!where) { sizes.control(owner, id, priority); return; }
     try {
-      const info = await sizes.info(P.toIpc(where), { owner, id, priority });
-      const records = results.get(where);
+      const info = await sizes.info(P.toIpc(where), {
+        owner, id, priority, onProgress: progress => parentPort.postMessage({ id, progress }),
+      });
+      const result = results.get(where);
       results.delete(where);
-      if (msg.watch && records && !busy) {
-        for (const dir of [...records.keys()].slice(-128)) watch(dir);
+      if (msg.watch && result && !busy) {
+        for (const dir of result.watches) watch(dir);
       }
-      parentPort.postMessage({ id, info, records });
+      parentPort.postMessage({ id, info, records: result?.rows });
     } catch (error) {
       results.delete(where);
       parentPort.postMessage({ id, error: error.code || 'EIO' });

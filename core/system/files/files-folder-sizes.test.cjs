@@ -2,6 +2,60 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { setImmediate: flush } = require('node:timers/promises');
 
+test('progress stays on the active row and cannot become a selection sum or displace an estimate', async () => {
+  const { createFolderSizes } = await import('./folder-sizes.js');
+  const { sizeLabel } = await import('./model.js');
+  const calls = [];
+  const queue = createFolderSizes({
+    read: (path, id) => new Promise(resolve => calls.push({ id, resolve })),
+    control() {}, changed() {},
+  });
+  const item = { kind: 'folder' }, other = { kind: 'folder', folderEstimate: 33 };
+  const spec = { item, path: '/a', valid: () => true };
+  queue.want([spec, { ...spec, item: other, path: '/b' }]);
+  queue.progress(calls[0].id, 23);
+  queue.progress(calls[1].id, 5);
+  assert.equal(sizeLabel([item], { short: true }), '≥ 23 B');
+  assert.equal(sizeLabel([other], { short: true }), '≈ 33 B');
+  assert.equal(sizeLabel([item, { kind: 'file', size: 20 }]), 'Calculating…');
+  queue.want([]);
+  queue.want([spec]);
+  queue.progress(calls[0].id, 99);
+  assert.equal(item.folderLowerBound, undefined);
+  queue.progress(calls[2].id, 30);
+  for (const call of calls) call.resolve({ bytes: 42 });
+  await flush();
+  assert.equal(item.folderLowerBound, undefined);
+  assert.equal(sizeLabel([item]), '42 B');
+});
+
+test('a changed snapshot can retry once while visible, and never after cancellation', async () => {
+  const { createFolderSizes } = await import('./folder-sizes.js');
+  const calls = [];
+  const queue = createFolderSizes({
+    read: (path, id) => new Promise((resolve, reject) => calls.push({ id, reject })),
+    control() {}, changed() {},
+  });
+  const item = { kind: 'folder' };
+  const spec = { item, path: '/a', valid: () => true };
+  queue.want([spec]);
+  queue.progress(calls[0].id, 23);
+  calls[0].reject(new Error('ECHANGED'));
+  await flush();
+  assert.equal(calls.length, 2);
+  assert.notEqual(calls[0].id, calls[1].id);
+  assert.equal(item.folderLowerBound, undefined);
+  calls[1].reject(new Error('ECHANGED'));
+  await flush();
+  assert.equal(calls.length, 2);
+  assert.equal(item.folderInfo, null);
+  queue.want([{ ...spec, item: { kind: 'folder' } }]);
+  queue.want([]);
+  calls[2].reject(new Error('ECHANGED'));
+  await flush();
+  assert.equal(calls.length, 3);
+});
+
 test('folder reads are shared with quick look, obsolete requests leave the queue, and stale replies cannot replace a new entry', async () => {
   const { createFolderSizes } = await import('./folder-sizes.js');
   const reads = [], deferred = new Map();

@@ -52,6 +52,88 @@ test('worker sizes cover hidden files, non-UTF8, symlinks and subtrees without b
   } finally { await host.stopFolderWorkers(); }
 });
 
+test('a large sibling cannot evict a requested total, and a deep write still invalidates it', async t => {
+  const { root, start, list } = fixture(t);
+  const small = root + '/first', wide = root + '/wide';
+  fs.mkdirSync(small + '/nested', { recursive: true });
+  fs.writeFileSync(small + '/nested/file', 'abc');
+  fs.mkdirSync(wide);
+  for (let i = 0; i < 540; i++) fs.mkdirSync(wide + '/' + i);
+  const host = start();
+  try {
+    await host.folderInfo(small);
+    assert.equal((await host.folderInfo(wide)).folders, 540);
+    const first = async () => (await list(host)).find(item => item.name === 'first');
+    assert.equal((await first()).folderInfo?.bytes, 3);
+    await host.writeText(small + '/nested/file', 'new value', { force: true });
+    assert.equal((await first()).folderInfo, undefined);
+    assert.equal((await host.folderInfo(small)).bytes, 9);
+  } finally { await host.stopFolderWorkers(); }
+});
+
+test('a local worker finishes past 20,000 entries and reuses the complete total on return', async t => {
+  const { root, start, list } = fixture(t);
+  const dir = root + '/large';
+  fs.mkdirSync(dir + '/nested', { recursive: true });
+  const count = 20007;
+  for (let n = 0; n < count; n++) fs.writeFileSync(dir + '/nested/' + n, 'x');
+  fs.writeFileSync(dir + '/root', 'abcd');
+  const host = start();
+  try {
+    const samples = [];
+    const result = await host.folderInfo(dir, { onProgress: bytes => samples.push(bytes) });
+    assert.equal(result.capped, false);
+    assert.equal(samples.length, 1);
+    assert.ok(samples[0] > 0 && samples[0] < result.bytes);
+    assert.equal(result.unreadable, 0);
+    assert.equal(result.items, 2);
+    assert.equal(result.files, count + 1);
+    assert.equal(result.bytes, count + 4);
+    assert.equal((await list(host))[0].folderInfo?.bytes, count + 4);
+    await host.folderInfo(dir, { onProgress: bytes => samples.push(bytes) });
+    assert.equal(samples.length, 1, 'a cached answer has no provisional value');
+    assert.equal((await host.folderInfo(dir + '/nested')).bytes, count);
+  } finally { await host.stopFolderWorkers(); }
+});
+
+test('opening a measured folder keeps both immediate totals across deep subtree churn', async t => {
+  const { root, start, list } = fixture(t);
+  const dir = root + '/wide';
+  for (const child of ['a', 'b']) {
+    fs.mkdirSync(dir + '/' + child, { recursive: true });
+    for (let i = 0; i < 520; i++) fs.mkdirSync(dir + '/' + child + '/' + i);
+    fs.writeFileSync(dir + '/' + child + '/file', child);
+  }
+  const host = start();
+  try {
+    assert.equal((await host.folderInfo(dir)).bytes, 2);
+    const rows = await list(host, dir);
+    assert.equal(rows.length, 2);
+    for (const row of rows) assert.equal(row.folderInfo?.bytes, 1);
+  } finally { await host.stopFolderWorkers(); }
+});
+
+test('requested rows expire without extending their lifetime on listing or promotion', async t => {
+  const { root, start, list } = fixture(t);
+  let time = Date.now();
+  const host = start({ fastFolders: false, now: () => new Date(time) });
+  const dir = root + '/first';
+  fs.mkdirSync(dir);
+  fs.writeFileSync(dir + '/item', 'one');
+  try {
+    await host.folderInfo(root);
+    time += 10000;
+    assert.equal((await host.folderInfo(dir)).freshForMs, 5000);
+    assert.equal((await list(host))[0].folderInfo.bytes, 3);
+    fs.writeFileSync(dir + '/item', 'four');
+    time += 5001;
+    const [expired] = await list(host);
+    assert.equal(expired.folderInfo, undefined);
+    assert.equal(expired.folderEstimate, 3);
+    assert.equal((await host.folderInfo(dir)).bytes, 4);
+  } finally { await host.stopFolderWorkers(); }
+});
+
 test('after restart a deep edit can only see an approximate old total before verification', async t => {
   const { start, root, cache, list } = fixture(t);
   const dir = root + '/private-name', file = dir + '/deeper/a';

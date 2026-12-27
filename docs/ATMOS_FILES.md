@@ -22,8 +22,19 @@ view of them, so every other program keeps working.
 
 Files measures visible folders in the background and gives priority to your
 selection. The Size column, preview and status bar use the same totals. These
-are logical file sizes. A partial result shows a lower bound (≥) when Files
-cannot read everything or reaches a scan limit.
+are logical file sizes. For a large folder with no saved estimate, the Size
+column can show one lower bound (≥) while counting continues. Selection
+totals wait for the measurement. If Files cannot read everything or reaches
+a safety limit, the final result remains marked as incomplete.
+
+On supported local Linux filesystems, background workers continue beyond
+20,000 entries in short, cancellable turns. Each walk has up to 12 seconds of
+active work and a bounded directory queue. The shared fallback for network,
+FUSE and unknown filesystems keeps the 20,000-entry and two-second limits.
+Files keeps up to 128 requested totals separate from intermediate results.
+Reopening a folder can reuse its measured rows for up to 15 seconds. The
+original expiry still applies after navigation. Writes that Files detects
+invalidate the affected totals.
 
 You can leave the search index off. On Linux, Files can reuse up to 512
 recent totals from a private cache in `$XDG_CACHE_HOME/atmos/folder-sizes-v1.json`

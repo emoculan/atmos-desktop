@@ -609,6 +609,7 @@ contextBridge.exposeInMainWorld('atmosCore', {
       // A listing's end, after its last chunk (files:list's reply may come before them).
       onListed: on('files:listed', request => [Number(request)]),
       onChanged: on('files:changed', (tab, change) => [String(tab), change || {}]),
+      onFolderProgress: on('files:folder-progress', (id, bytes) => [id, bytes]),
       onProgress: on('files:progress', (plan, progress) => [String(plan), progress || {}]),
       onPending: on('files:pending', () => []),
       onSearchBatch: on('files:search-batch', (tab, id, items, progress) => [String(tab), String(id), Array.isArray(items) ? items : [], progress || {}]),

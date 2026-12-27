@@ -192,10 +192,12 @@ export function createView(host, handlers) {
     const thumb = thumbs.get(key) || null;
     const program = programs.get(key) || null;
     const day = new Date(now).toDateString(); // (its date says "Today")
-    const changedSize = element._total !== item.total || element._folderInfo !== item.folderInfo || element._folderPending !== item.folderPending;
+    const changedSize = element._total !== item.total || element._folderInfo !== item.folderInfo ||
+      element._folderPending !== item.folderPending || element._folderLowerBound !== item.folderLowerBound;
     element._total = item.total;
     element._folderInfo = item.folderInfo;
     element._folderPending = item.folderPending;
+    element._folderLowerBound = item.folderLowerBound;
     if (element._item === item && element._thumb === thumb && element._program === program && element._day === day) {
       if (changedSize) fillSize(element, item);
       return;

@@ -196,7 +196,9 @@ function createFilesMain({ electron, page: _page, roles: _roles, ROLE, appEnv, p
   _filesHandle('files:folder-info', (owner, where, id, priority = 0) => {
     if (id === undefined) return _files().folderInfo(where, { owner });
     checkFolderRequest(id, priority, 0);
-    return _files().folderInfo(where, { owner, id, priority });
+    return _files().folderInfo(where, {
+      owner, id, priority, onProgress: bytes => owner.send('files:folder-progress', id, bytes),
+    });
   });
   _filesHandle('files:folder-info-control', (owner, id, priority) => {
     checkFolderRequest(id, priority, -1);

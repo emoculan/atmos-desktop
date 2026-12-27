@@ -8,13 +8,20 @@ const path = require('path').posix;
 const P = require('./files-paths.cjs');
 const { gateFs } = require('./files-gate.cjs');
 
-const MAX_ENTRIES = 20000;
-const MAX_ACTIVE_MS = 2000;
+// The shared lane can be waiting on a remote mount. A dedicated local worker
+// can keep going in short, cancellable turns without occupying a host slot.
+const GATED_ENTRIES = 20000;
+const GATED_MS = 2000;
+const LOCAL_MS = 12000;
+const PROGRESS_ENTRIES = 4096;
+const MAX_PENDING_DIRS = 65536; // Bound the backlog for a very wide directory.
 const SLICE_ENTRIES = 48;
 const SLICE_MS = 6;
 const TURN_ENTRIES = 12; // One gate turn consumes at most this many regular files.
 const CACHE_MS = 15000;
 const CACHE_LIMIT = 512;
+const REQUESTED_LIMIT = 128;
+const CHILD_LIMIT = 64;
 const REQUEST_LIMIT = 128;
 const HANDLE_LIMIT = 8;
 const WALK_LIMIT = 64;
@@ -30,7 +37,12 @@ const addCounts = (into, child) => {
   into.unreadable += child.unreadable;
 };
 
-function createFolderInfo({ fs, gate, policy, current, mountOf, heavy = () => false, now = Date.now, workers, measured, hints }) {
+function createFolderInfo({ fs, gate, policy, current, mountOf, heavy = () => false, now = Date.now, workers, measured, hints, localWorker = false }) {
+  const entryLimit = localWorker ? Infinity : GATED_ENTRIES;
+  const activeMs = localWorker ? LOCAL_MS : GATED_MS;
+  // A row requested by a window must survive a sibling walk which can
+  // produce thousands of intermediate results. Keep just one copy per path.
+  const requested = new Map();
   const cache = new Map();
   const requests = new Map(); // owner key -> id -> request
   const jobs = new Set();
@@ -67,18 +79,19 @@ function createFolderInfo({ fs, gate, policy, current, mountOf, heavy = () => fa
 
   function cached(where, stamp) {
     if (heavy()) return null;
-    const found = cache.get(where);
+    const store = requested.has(where) ? requested : cache;
+    const found = store.get(where);
     if (!found) return null;
-    if (found.stamp !== stamp) { cache.delete(where); return null; }
+    if (found.stamp !== stamp) { store.delete(where); return null; }
     if (found.expires <= now()) return null;
-    cache.delete(where);
-    cache.set(where, found);
+    store.delete(where);
+    store.set(where, found);
     return found;
   }
-  function remember(map, where, record) {
+  function remember(map, where, record, limit = CACHE_LIMIT) {
     map.delete(where);
     map.set(where, record);
-    if (map.size > CACHE_LIMIT) map.delete(map.keys().next().value);
+    if (map.size > limit) map.delete(map.keys().next().value);
   }
   const answered = (info, expires = now() + CACHE_MS) => ({ ...info, freshForMs: Math.max(0, Math.min(CACHE_MS, Math.floor(expires - now()))) });
 
@@ -89,8 +102,11 @@ function createFolderInfo({ fs, gate, policy, current, mountOf, heavy = () => fa
     };
   }
   async function verified(node) {
-    if (!policy.mayRead(node.where) || await P.realOf(fsp, node.where) !== node.where) return false;
-    const stat = await fsp.lstat(P.fsPath(node.where));
+    if (!policy.mayRead(node.where)) return false;
+    const name = P.fsPath(node.where);
+    const real = localWorker ? P.fromBuffer(fs.realpath(name, { encoding: 'buffer' })) : await P.realOf(fsp, node.where);
+    if (real !== node.where) return false;
+    const stat = localWorker ? fs.lstat(name) : await fsp.lstat(name);
     return stat.isDirectory() && signature(stat, mountOf(node.where)) === node.stamp;
   }
   function unread(job, node) { job.out.unreadable++; node.info.unreadable++; }
@@ -99,6 +115,11 @@ function createFolderInfo({ fs, gate, policy, current, mountOf, heavy = () => fa
     let value = 0;
     for (const request of job.waiters) value = Math.max(value, request.priority);
     return value;
+  }
+  function progress(job, bytes) {
+    if (job.changed || job.reported) return;
+    job.reported = true;
+    for (const waiter of job.waiters) waiter.onProgress?.(bytes);
   }
   async function initialize(job) {
     await current(fsp);
@@ -110,9 +131,14 @@ function createFolderInfo({ fs, gate, policy, current, mountOf, heavy = () => fa
     job.root = makeNode(real, stat);
     job.mount = mountOf(real);
     const hit = cached(real, job.root.stamp);
-    if (hit && await verified(job.root) && !job.changed && hit.expires > now()) { job.answer = answered(hit.info, hit.expires); return; }
+    if (hit && await verified(job.root) && !job.changed && hit.expires > now()) {
+      // Promotion (including a worker-local hit) preserves the original expiry.
+      job.candidates.set(real, hit);
+      job.answer = answered(hit.info, hit.expires);
+      return;
+    }
     if (job.changed || !job.waiters.size) return;
-    job.remote = workers?.run(real, rank(job));
+    job.remote = workers?.run(real, rank(job), bytes => progress(job, bytes));
     if (!job.remote) { job.work.push({ node: job.root, end: false }); return; }
     // Resolve on the scheduler's next turn. Other requests can be admitted
     // while this tree is being measured, without occupying a gate slot.
@@ -134,7 +160,9 @@ function createFolderInfo({ fs, gate, policy, current, mountOf, heavy = () => fa
       if (job.seen.has(node.id) || !await verified(node)) throw fail('EACCES', 'Folder changed or unreadable');
       job.seen.add(node.id);
       if (!job.waiters.size) return;
-      job.handle = await fsp.opendir(P.fsPath(node.where), { encoding: 'buffer', bufferSize: 256 });
+      const name = P.fsPath(node.where);
+      const options = { encoding: 'buffer', bufferSize: 256 };
+      job.handle = localWorker ? fs.opendir(name, options) : await fsp.opendir(name, options);
       handles++;
       job.node = node;
     } catch (error) {
@@ -154,7 +182,11 @@ function createFolderInfo({ fs, gate, policy, current, mountOf, heavy = () => fa
       unread(job, node);
       if (error.code === 'ETIMEDOUT') job.out.capped = true;
     }
-    if (complete(node.info) && !job.changed) remember(job.candidates, node.where, { stamp: node.stamp, info: node.info, expires: node.expires });
+    if (complete(node.info) && !job.changed) {
+      const record = { stamp: node.stamp, info: node.info, expires: node.expires };
+      remember(job.candidates, node.where, record);
+      if (node.parent === job.root) remember(job.children, node.where, record, CHILD_LIMIT);
+    }
     if (node.parent) {
       addCounts(node.parent.info, node.info);
       node.parent.expires = Math.min(node.parent.expires, node.expires);
@@ -167,21 +199,22 @@ function createFolderInfo({ fs, gate, policy, current, mountOf, heavy = () => fa
     try {
       // Process regular files in a short gate turn. Only one disk operation
       // runs at a time. Release the slot sooner if foreground work is waiting.
-      directory = await lane.run(async () => {
+      const read = async () => {
         for (let i = 0; i < budget && !stopped(); i++) {
-          const entry = await handle.read();
+          const entry = localWorker ? handle.read() : await handle.read();
           if (!entry) return null;
           job.walked++;
           node.info.items++;
           if (node === job.root) job.out.items++;
           if (!job.waiters.size || job.out.capped || performance.now() >= expires) return;
-          const full = path.join(node.where, P.fromBuffer(entry.name));
+          // A dirent is a single component of an already canonical path.
+          const full = (node.where === '/' ? '/' : node.where + '/') + P.fromBuffer(entry.name);
           if (!policy.mayRead(full) || (entry.isDirectory?.() && mountOf(full) !== job.mount)) {
             unread(job, node);
             continue;
           }
           try {
-            const stat = await fs.lstat(P.fsPath(full));
+            const stat = localWorker ? fs.lstat(P.fsPath(full)) : await fs.lstat(P.fsPath(full));
             if (stat.isDirectory()) return { full, stat };
             job.out.files++; node.info.files++;
             if (stat.isFile()) { job.out.bytes += stat.size; node.info.bytes += stat.size; }
@@ -191,7 +224,8 @@ function createFolderInfo({ fs, gate, policy, current, mountOf, heavy = () => fa
           }
           if (gate.waiting) break;
         }
-      });
+      };
+      directory = localWorker ? await read() : await lane.run(read);
     } catch (error) {
       if (node === job.root && !node.info.items) throw error;
       unread(job, node);
@@ -218,10 +252,12 @@ function createFolderInfo({ fs, gate, policy, current, mountOf, heavy = () => fa
       try { if (!await verified(child) || job.changed || hit.expires <= now()) hit = null; } catch (error) { hit = null; if (error.code === 'ETIMEDOUT') job.out.capped = true; }
     }
     if (hit) {
+      if (node === job.root) remember(job.children, full, hit, CHILD_LIMIT);
       job.seen.add(child.id);
       addCounts(node.info, hit.info); addCounts(job.out, hit.info);
       node.expires = Math.min(node.expires, hit.expires);
-    } else node.children.push(child);
+    } else if (node.children.length + job.work.length >= MAX_PENDING_DIRS) job.out.capped = true;
+    else node.children.push(child);
   }
 
   function forget(job) {
@@ -251,9 +287,17 @@ function createFolderInfo({ fs, gate, policy, current, mountOf, heavy = () => fa
     // A known change can reduce the total, so even a lower bound would be misleading.
     if (job.changed && !error) error = fail('ECHANGED', 'Folder changed during measurement');
     if (!error && job.candidates.size && !heavy()) {
-      measured?.(job.root.where, job.candidates);
+      // Preserve direct children when a deep sibling fills the intermediate
+      // cache. The worker returns only those children and the requested row.
+      for (const [where, record] of job.children) job.candidates.set(where, record);
+      measured?.(job.root.where, job.candidates, job.children);
       for (const [where, record] of job.candidates) {
-        if (record.expires > now()) remember(cache, where, record);
+        if (record.expires > now()) {
+          if (where === job.root.where || requested.has(where)) {
+            cache.delete(where);
+            remember(requested, where, record, REQUESTED_LIMIT);
+          } else remember(cache, where, record);
+        }
         if (where === job.root.where || path.dirname(where) === job.root.where) hints?.put(where, record.stamp, record.info.bytes);
       }
     }
@@ -262,7 +306,7 @@ function createFolderInfo({ fs, gate, policy, current, mountOf, heavy = () => fa
   }
   async function slice(job) {
     const start = performance.now();
-    const expires = start + MAX_ACTIVE_MS - job.activeMs;
+    const expires = start + activeMs - job.activeMs;
     const busy = heavy();
     try {
       if (!job.waiters.size) { await finish(job); return; }
@@ -280,8 +324,8 @@ function createFolderInfo({ fs, gate, policy, current, mountOf, heavy = () => fa
       }
       const deadline = Math.min(expires, start + (busy ? 4 : SLICE_MS));
       // Give later small rows a first turn before extending a large walk.
-      const budget = busy ? 16 : measured ? (job.walked ? 160 : 16) : SLICE_ENTRIES;
-      const limit = Math.min(MAX_ENTRIES, job.walked + budget);
+      const budget = busy ? 16 : localWorker ? (job.walked ? 160 : 16) : SLICE_ENTRIES;
+      const limit = Math.min(entryLimit, job.walked + budget);
       let units = 0;
       while (job.waiters.size && !job.changed && !job.answer && !job.out.capped && job.walked < limit &&
         (job.handle || job.work.length) && units++ < budget &&
@@ -293,8 +337,10 @@ function createFolderInfo({ fs, gate, policy, current, mountOf, heavy = () => fa
           else await beginDir(job, task.node);
         }
       }
-      if (performance.now() >= expires || job.walked >= MAX_ENTRIES) job.out.capped = true;
+      if (performance.now() >= expires || job.walked >= entryLimit) job.out.capped = true;
       if (!job.waiters.size || job.changed || job.answer || job.out.capped || (!job.handle && !job.work.length)) await finish(job);
+      // One provisional number per long walk. Never put it in either cache.
+      else if (localWorker && !job.reported && job.walked >= PROGRESS_ENTRIES && job.out.bytes > 0) progress(job, job.out.bytes);
     } catch (error) { await finish(job, error); }
     finally { job.activeMs += performance.now() - start; }
     return performance.now() - start;
@@ -337,7 +383,7 @@ function createFolderInfo({ fs, gate, policy, current, mountOf, heavy = () => fa
         active = false;
         // Yield for listings, and more often while copying/converting or after
         // a slow disk operation. Time between slices isn't a walk's budget.
-        kick(heavy() ? (measured ? 70 : 35) : elapsed > 25 || gate.waiting ? 12 : 0);
+        kick(heavy() ? (localWorker ? 70 : 35) : elapsed > 25 || gate.waiting ? 12 : 0);
       }
     };
     if (delay) setTimeout(run, delay);
@@ -349,14 +395,14 @@ function createFolderInfo({ fs, gate, policy, current, mountOf, heavy = () => fa
     // A listing already did lstat. Serve matching memory results up front,
     // and label older values as estimates until a fresh walk finishes.
     listed(where, stat) {
-      if ((!cache.has(where) && !hints?.size) || !policy.mayRead(where) || heavy()) return;
+      if ((!requested.has(where) && !cache.has(where) && !hints?.size) || !policy.mayRead(where) || heavy()) return;
       const stamp = signature(stat, mountOf(where));
       const hit = cached(where, stamp);
       if (hit) return { folderInfo: answered(hit.info, hit.expires), folderExpiresAt: hit.expires, folderMeasuredAt: now() };
-      const old = cache.get(where)?.info.bytes ?? hints?.get(where, stamp);
+      const old = (requested.get(where) ?? cache.get(where))?.info.bytes ?? hints?.get(where, stamp);
       if (old !== undefined) return { folderEstimate: old };
     },
-    info(value, { owner = null, id = null, priority = 0 } = {}) {
+    info(value, { owner = null, id = null, priority = 0, onProgress } = {}) {
       if (stopped) throw fail('ECANCELED', 'Folder service stopped');
       const asked = P.pathFromIpc(value);
       if (stalled) throw fail('ETIMEDOUT', 'Folder disk is busy');
@@ -373,13 +419,14 @@ function createFolderInfo({ fs, gate, policy, current, mountOf, heavy = () => fa
       let job = byPath.get(asked);
       if (!job || !job.waiters.size || job.changed) {
         if (jobs.size >= WALK_LIMIT) throw fail('EBUSY', 'Too many folder size walks');
-        job = { asked, waiters: new Set(), out: empty(), work: [], seen: new Set(), candidates: new Map(), walked: 0, activeMs: 0, last: tick };
+        job = { asked, waiters: new Set(), out: empty(), work: [], seen: new Set(), candidates: new Map(), children: new Map(),
+          walked: 0, activeMs: 0, last: tick };
         jobs.add(job);
         byPath.set(asked, job);
       }
       let resolve, reject;
       const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
-      const request = { job, owner: owner?.key, id, priority, resolve, reject, promise };
+      const request = { job, owner: owner?.key, id, priority, onProgress, resolve, reject, promise };
       if (id !== null) {
         if (!requests.has(owner.key)) requests.set(owner.key, new Map());
         requests.get(owner.key).set(id, request);
@@ -412,9 +459,11 @@ function createFolderInfo({ fs, gate, policy, current, mountOf, heavy = () => fa
     },
     invalidate(where = null) {
       workers?.invalidate(where);
-      for (const [key, record] of cache) if (where === null || related(where, key)) {
-        hints?.forget(key, record.stamp);
-        cache.delete(key);
+      for (const store of [requested, cache]) {
+        for (const [key, record] of store) if (where === null || related(where, key)) {
+          hints?.forget(key, record.stamp);
+          store.delete(key);
+        }
       }
       for (const job of jobs) if (job.root && (where === null || related(where, job.root.where))) job.changed = true;
     },

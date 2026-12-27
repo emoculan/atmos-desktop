@@ -285,7 +285,13 @@ export function sizeLabel(items, { short = false } = {}) {
       if (validSize(info?.bytes)) { incomplete ||= !!(info.capped || info.unreadable); }
       else if (validSize(item.total)) indexed = true;
       else if (validSize(item.folderEstimate)) refreshing = true;
-      else if (item.folderPending) { pending = true; continue; }
+      else if (item.folderPending) {
+        // Only a single row may show a running lower bound. Keep it out of
+        // sorting, selection sums and the completed measurement.
+        if (short && items.length === 1 && validSize(item.folderLowerBound)) return `≥ ${formatSize(item.folderLowerBound)}`;
+        pending = true;
+        continue;
+      }
     }
     const size = sizeKey(item);
     if (validSize(size)) { bytes += size; known++; }

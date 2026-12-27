@@ -45,6 +45,7 @@ export function createFolderSizes({ read, control, changed, maxRequests = 6, idl
       item.folderExpiresAt = item.folderMeasuredAt + (Number.isFinite(ttl) ? Math.max(1, Math.min(ttl, FRESH_MS)) : FRESH_MS);
     }
     delete item.folderEstimate;
+    delete item.folderLowerBound;
     item.folderPending = false;
     if (valid) changed(job, measured);
     job.resolve(valid && measured ? item.folderInfo : null);
@@ -59,11 +60,22 @@ export function createFolderSizes({ read, control, changed, maxRequests = 6, idl
     finish(job, null, false);
   }
   async function run(job) {
-    let info;
-    try {
-      job.sent = true;
-      info = await read(job.path, job.id, job.priority);
-    } catch { info = null; }
+    let info = null;
+    job.sent = true;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        info = await read(job.path, job.id, job.priority);
+        break;
+      } catch (error) {
+        // A write during a long walk can invalidate the snapshot. Retry a
+        // still-visible row once, with a fresh id to discard late progress.
+        if (attempt || (error?.code ?? error?.message) !== 'ECHANGED' || running.get(job.item) !== job || !job.valid()) break;
+        job.id = ++nextId;
+        delete job.item.folderLowerBound;
+        delete job.item.folderEstimate;
+        changed(job, false);
+      }
+    }
     if (running.get(job.item) !== job) return;
     running.delete(job.item);
     finish(job, info, true);
@@ -86,6 +98,10 @@ export function createFolderSizes({ read, control, changed, maxRequests = 6, idl
         if (!back) break;
         running.delete(back.item);
         signal(back, -1);
+        if (back.item.folderLowerBound !== undefined) {
+          delete back.item.folderLowerBound;
+          changed(back, false);
+        }
         waiting.set(back.item, { ...back, id: ++nextId, sent: false });
         if (back.priority) waiting = new Map([...waiting].sort(byPriority));
       }
@@ -102,6 +118,18 @@ export function createFolderSizes({ read, control, changed, maxRequests = 6, idl
   }
   return {
     needs, retain,
+    progress(id, bytes) {
+      if (!Number.isSafeInteger(bytes) || bytes <= 0) return;
+      for (const job of running.values()) {
+        if (job.id !== id || !job.valid()) continue;
+        const { item } = job;
+        if (item.total == null && item.folderEstimate == null) {
+          item.folderLowerBound = bytes;
+          changed(job, false);
+        }
+        return;
+      }
+    },
     want(specs) {
       const wanted = new Set(specs.map(spec => spec.item));
       retain(job => wanted.has(job.item));

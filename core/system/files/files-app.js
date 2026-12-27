@@ -951,6 +951,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     changed: folderSizeChanged,
     idle: () => scheduleFolderSizes(12),
   });
+  api.onFolderProgress?.(folderSizes.progress);
   function folderSpec(tab, item, asked, priority = 0) {
     const request = tab.request;
     return { tab, item, asked, priority, path: pathOf(tab, item), valid: () => tabs.includes(tab) && !tab.loading && tab.request === request && tab.visible[indexOfKey(tab, M.itemKey(item))] === item };
