@@ -25,7 +25,7 @@ import { createWaveform } from './waveform.js';
 import { createCleanup } from './cleanup.js';
 import { t, tc, errorText as localizedError } from './i18n.js';
 
-const errorText = code => localizedError(code, errorText(code));
+const errorText = code => localizedError(code, M.errorText(code));
 const countLabel = (n, one = 'item', many = 'items') => tc(n, one, many);
 
 const KEEP_MS = 20000; // a video's token renewed this often while it's shown
@@ -137,7 +137,7 @@ export function createPreview({ api, host, ask, onResize = () => {}, onEscape = 
 
   /**
    * What to show: { key, kind: 'none' | 'drive' | 'many' | 'text' | 'image' | 'video' | 'audio' | 'folder' | 'info',
-   * name, path, sub, icon, rows (its details), count, bytes }. The same key again does nothing.
+   * name, path, sub, icon, rows (its details), count, size }. The same key again does nothing.
    */
   async function show(subject) {
     if (!open) return;
@@ -162,7 +162,7 @@ export function createPreview({ api, host, ask, onResize = () => {}, onEscape = 
         body.append(cleanup.element);
         return;
       case 'many':
-        body.append(note(t('{count} chosen', { count: countLabel(subject.count) }), 'files-preview-big'), facts([['Size together', subject.bytes ? M.formatSize(subject.bytes) : null]]));
+        body.append(note(t('{count} chosen', { count: countLabel(subject.count) }), 'files-preview-big'), facts([['Size together', subject.size]]));
         return;
       case 'text': {
         let read;
@@ -220,19 +220,9 @@ export function createPreview({ api, host, ask, onResize = () => {}, onEscape = 
         song?.onShown();
         return;
       }
-      case 'folder': {
-        body.append(note('Counting…'));
-        const info = await api.folderInfo(subject.path).catch(() => null);
-        if (!still()) return;
-        body.replaceChildren();
-        body.append(facts([
-          ['Contains', info ? `${info.capped ? `${t('at least')} ` : ''}${countLabel(info.items)}` : null],
-          ['Folders inside', info?.folders ? `${info.capped ? `${t('at least')} ` : ''}${info.folders.toLocaleString()}` : null],
-          ['Size', info ? `${info.capped ? `${t('at least')} ` : ''}${M.formatSize(info.bytes)}` : null],
-          ...(subject.rows || []),
-        ]));
+      case 'folder':
+        body.append(facts(subject.rows || []));
         return;
-      }
       default:
         body.append(facts(subject.rows || []));
     }

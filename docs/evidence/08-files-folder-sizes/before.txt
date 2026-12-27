@@ -1,0 +1,5 @@
+QA initial {"rows":{"Blue":"","Empty":"","Green":"","plain.txt":"99 B"},"footer":"4 items","preview":"","marks":"Blue,Green,Empty"}
+QA single folder {"rows":{"Blue":"","Empty":"","Green":"","plain.txt":"99 B"},"footer":"1 of 4 items selected","preview":"123 B","marks":"Blue,Green,Empty"}
+QA mixed {"rows":{"Blue":"","Empty":"","Green":"","plain.txt":"99 B"},"footer":"4 of 4 items selected · 99 B","preview":"99 B","marks":"Blue,Green,Empty"}
+QA mixed { width: 1520, height: 820 }
+QA PASS before

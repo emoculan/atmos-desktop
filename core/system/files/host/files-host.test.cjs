@@ -513,13 +513,13 @@ test('Space on a folder: items, files, folders and bytes, links not followed; ca
   fs.writeFileSync(path.join(dir, 'sub', 'b'), 'x'.repeat(20));
   fs.writeFileSync(path.join(dir, 'sub', 'deeper', 'c'), 'x'.repeat(3));
   fs.symlinkSync('/usr', path.join(dir, 'usr'));
-  assert.deepEqual(await host.folderInfo(dir), { items: 3, files: 4, folders: 2, bytes: 123, capped: false });
+  assert.deepEqual(await host.folderInfo(dir), { items: 3, files: 4, folders: 2, bytes: 123, capped: false, unreadable: 0 });
   const many = path.join(home, 'many');
   fs.mkdirSync(many);
   for (let n = 0; n < 20010; n++) fs.writeFileSync(path.join(many, String(n)), '');
   const info = await host.folderInfo(many);
   assert.equal(info.capped, true);
-  assert.equal(info.items, 20010);
+  assert.ok(info.items > 0 && info.items <= 20000, 'the directory itself was read only up to the walk limit');
   await assert.rejects(host.folderInfo('/proc'), { code: 'EACCES' });
 });
 
@@ -715,4 +715,98 @@ test('rename: onto another name of the same file (a hard link) is refused, not s
   fs.linkSync(path.join(docs, 'a'), path.join(docs, 'b'));
   await assert.rejects(host.rename(owner, path.join(docs, 'a'), 'b'), { code: 'EEXIST' });
   assert.deepEqual(fs.readdirSync(docs).sort(), ['a', 'b']);
+});
+
+test('folder totals signal unreadable descendants, do not measure a folder link, and keep hidden system roots out of the walk', async () => {
+  const touched = [];
+  const opendir = async (where, options) => {
+    if (String(where) === '/') {
+      const entries = ['proc', 'sys', 'dev'].map(name => ({ name: Buffer.from(name) }));
+      return { read: async () => entries.shift() || null, close: async () => {} };
+    }
+    if (String(where).endsWith('/blocked')) throw Object.assign(new Error('denied'), { code: 'EACCES' });
+    return fs.promises.opendir(where, options);
+  };
+  const lstat = async where => {
+    if (['/proc', '/sys', '/dev'].includes(String(where))) touched.push(String(where));
+    if (String(where).endsWith('/lost')) throw Object.assign(new Error('gone'), { code: 'ENOENT' });
+    return fs.promises.lstat(where);
+  };
+  const { home, host } = setup({ files: { ...fs, promises: { ...fs.promises, opendir, lstat } } });
+  const dir = path.join(home, 'Documents', 'mixed');
+  fs.mkdirSync(path.join(dir, 'blocked'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'known'), 'abc');
+  fs.writeFileSync(path.join(dir, 'lost'), 'hidden');
+  fs.symlinkSync(dir, path.join(dir, 'cycle'));
+  assert.deepEqual(await host.folderInfo(dir), { items: 4, files: 2, folders: 1, bytes: 3, capped: false, unreadable: 2 });
+  await assert.rejects(host.folderInfo(path.join(dir, 'cycle')), { code: 'ENOTDIR' });
+  await assert.rejects(host.folderInfo(path.join(dir, 'blocked')), { code: 'EACCES' });
+  assert.equal((await host.folderInfo('/')).unreadable, 3);
+  assert.deepEqual(touched, []);
+});
+
+test('a slow flat folder obeys the time limit between entries, leaving an explicitly capped size', async () => {
+  const lstat = async where => {
+    if (path.basename(String(where)).startsWith('slow-')) await new Promise(resolve => setTimeout(resolve, 700));
+    return fs.promises.lstat(where);
+  };
+  const { home, host } = setup({ files: { ...fs, promises: { ...fs.promises, lstat } } });
+  const dir = path.join(home, 'Documents');
+  for (let i = 0; i < 8; i++) fs.writeFileSync(path.join(dir, `slow-${i}`), 'abc');
+  const result = await host.folderInfo(dir);
+  assert.ok(result.items > 0 && result.items < 8, 'the streamed root count is also partial');
+  assert.equal(result.capped, true);
+  assert.ok(result.bytes < 24);
+});
+
+test('folder sizes stream a large directory, close it at the cap, and never bulk-read its names', async () => {
+  let reads = 0, closed = false;
+  const opendir = async (where, options) => {
+    if (!String(where).endsWith('/streamed')) return fs.promises.opendir(where, options);
+    return { read: async () => ({ name: Buffer.from(`entry-${++reads}`) }), close: async () => { closed = true; } };
+  };
+  const readdir = async (where, options) => {
+    assert.ok(!String(where).endsWith('/streamed'), 'a large directory must never use readdir');
+    return fs.promises.readdir(where, options);
+  };
+  const stat = fs.statSync(__filename);
+  const lstat = async where => String(where).includes('/streamed/entry-') ? stat : fs.promises.lstat(where);
+  const { home, host } = setup({ files: { ...fs, promises: { ...fs.promises, opendir, readdir, lstat } } });
+  const dir = path.join(home, 'streamed');
+  fs.mkdirSync(dir);
+  const result = await host.folderInfo(dir);
+  assert.equal(result.capped, true);
+  assert.ok(reads > 0 && reads <= 20000);
+  assert.equal(result.items, reads);
+  assert.equal(closed, true);
+});
+
+test('concurrent folder sizes share one walk and leave a gate slot for an ordinary listing', async () => {
+  let release, entered;
+  const pause = new Promise(resolve => { release = resolve; });
+  const firstEntered = new Promise(resolve => { entered = resolve; });
+  const walked = [];
+  const lstat = async where => {
+    const name = path.basename(String(where));
+    if (name === 'held' || name === 'second') walked.push(name);
+    if (name === 'held') { entered(); await pause; }
+    return fs.promises.lstat(where);
+  };
+  const { home, host } = setup({ files: { ...fs, promises: { ...fs.promises, lstat } } });
+  const first = path.join(home, 'one'), second = path.join(home, 'two'), other = path.join(home, 'three');
+  for (const dir of [first, second, other]) fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(first, 'held'), 'a');
+  fs.writeFileSync(path.join(second, 'second'), 'b');
+  fs.writeFileSync(path.join(other, 'ordinary'), 'c');
+  const counting = host.folderInfo(first);
+  await firstEntered;
+  const queued = host.folderInfo(second);
+  try {
+    const normal = await listAll(host, other);
+    assert.equal(normal.entries[0].name, 'ordinary');
+    assert.deepEqual(walked, ['held']);
+  } finally { release(); }
+  assert.equal((await counting).bytes, 1);
+  assert.equal((await queued).bytes, 1);
+  assert.deepEqual(walked, ['held', 'second']);
 });

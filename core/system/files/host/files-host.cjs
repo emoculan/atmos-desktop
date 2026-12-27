@@ -102,6 +102,7 @@ const fail = (code, message) => Object.assign(new Error(message), { code });
 function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => new Set(), removableOffers = () => [], appEnv = null, entryFor = () => null, execFor = () => null, findTerminal = () => findSystemBin('konsole') || findSystemBin('alacritty'), procIo, readMountinfo = null, home, user, uid, userData, thumbnails, dataHome, configHome, cacheHome = null, sandbox = null, forkSearch = null, now = () => new Date() }) {
   // Every call through a gate: a hung mount holds two of the main process's threads at most (files-gate.cjs).
   const fsp = gateFs(fs.promises);
+  let folderRead = Promise.resolve(); // one walk across all Files windows, leaving a gate slot for other work
   const bytes = text => Buffer.from(text, 'utf8').toString('latin1');
   const HOME = bytes(home);
   const CONFIG = bytes(configHome);
@@ -808,31 +809,65 @@ function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => n
     },
 
     /**
-     * Space on a folder: { items, files, folders, bytes, capped } walked
-     * without following a link, at most FOLDER_ENTRIES entries and FOLDER_MS.
+     * A folder's contents and apparent file bytes, without following links. The walk is bounded;
+     * capped or unreadable contents mean that the result is a lower bound.
      */
-    async folderInfo(value) {
-      await current();
-      const { real } = await P.resolveRead(fsp, live, value);
-      const started = Date.now();
-      const out = { items: 0, files: 0, folders: 0, bytes: 0, capped: false };
-      const stack = [real];
-      let walked = 0, first = true;
-      while (stack.length) {
-        if (walked >= FOLDER_ENTRIES || Date.now() - started > FOLDER_MS) { out.capped = true; break; }
-        const dir = stack.pop();
-        let names = [];
-        try { names = await fsp.readdir(P.fsPath(dir), { encoding: 'buffer' }); } catch { continue; }
-        if (first) { out.items = names.length; first = false; }
-        for (const raw of names) {
-          if (++walked > FOLDER_ENTRIES) { out.capped = true; break; }
-          const full = posix.join(dir, P.fromBuffer(raw));
-          let stat;
-          try { stat = await fsp.lstat(P.fsPath(full)); } catch { continue; }
-          if (stat.isDirectory()) { out.folders++; stack.push(full); } else { out.files++; if (stat.isFile()) out.bytes += stat.size; }
+    folderInfo(value) {
+      const result = folderRead.then(async () => {
+        await current();
+        const started = Date.now();
+        const { path: asked, real } = await P.resolveRead(fsp, live, value);
+        const rootStat = await fsp.lstat(P.fsPath(asked));
+        if (!rootStat.isDirectory()) throw fail('ENOTDIR', 'Not a folder');
+        const out = { items: 0, files: 0, folders: 0, bytes: 0, capped: false, unreadable: 0 };
+        const stack = [{ dir: real, original: rootStat }];
+        const seen = new Set();
+        let walked = 0;
+        const timedOut = () => Date.now() - started >= FOLDER_MS;
+        const capped = () => walked >= FOLDER_ENTRIES || timedOut();
+        walk: while (stack.length) {
+          if (capped()) { out.capped = true; break; }
+          const { dir, original } = stack.pop();
+          let handle;
+          try {
+            // A replaced directory, linked path, denied subtree or bind-mount cycle can't be walked.
+            if (!live.mayRead(dir) || await P.realOf(fsp, dir) !== dir) throw fail('EACCES', 'Not a readable folder');
+            const stat = await fsp.lstat(P.fsPath(dir));
+            const id = P.identity(stat);
+            if (!stat.isDirectory() || id !== P.identity(original) || seen.has(id)) throw fail('EACCES', 'Not a readable folder');
+            seen.add(id);
+            if (capped()) { out.capped = true; break; }
+            handle = await fsp.opendir(P.fsPath(dir), { encoding: 'buffer', bufferSize: 256 });
+            for (;;) {
+              if (capped()) { out.capped = true; break walk; }
+              const entry = await fsp.gate.run(() => handle.read());
+              if (!entry) break;
+              walked++;
+              if (dir === real) out.items++;
+              if (timedOut()) { out.capped = true; break walk; }
+              const full = posix.join(dir, P.fromBuffer(entry.name));
+              let child;
+              if (!live.mayRead(full)) { out.unreadable++; continue; }
+              try { child = await fsp.lstat(P.fsPath(full)); } catch (error) {
+                out.unreadable++;
+                if (error.code === 'ETIMEDOUT') { out.capped = true; break walk; }
+                continue;
+              }
+              if (child.isDirectory()) { out.folders++; stack.push({ dir: full, original: child }); }
+              else { out.files++; if (child.isFile()) out.bytes += child.size; }
+            }
+          } catch (error) {
+            if (dir === real && !out.items) throw error;
+            out.unreadable++;
+            if (error.code === 'ETIMEDOUT') { out.capped = true; break; }
+          } finally {
+            if (handle) await fsp.gate.run(() => handle.close()).catch(() => {});
+          }
         }
-      }
-      return out;
+        return out;
+      });
+      folderRead = result.catch(() => {});
+      return result;
     },
 
     /**

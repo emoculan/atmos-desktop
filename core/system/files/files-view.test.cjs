@@ -107,3 +107,52 @@ test('only an item’s icon and name drag it: the row itself isn’t draggable (
   }
   assert.equal(canvas.children.filter(element => element.className === 'files-box').length, 1, 'the box’s rectangle, there to draw');
 });
+
+test('a folder row redraws with its shared measurement, including a known empty folder', async () => {
+  const { dom, made } = await view();
+  const item = { name: 'folder', kind: 'folder', size: 4096 };
+  made.setItems([item]);
+  dom.runFrames();
+  const row = dom.scroller.children[0].children.find(element => element.className === 'files-item');
+  const size = row.querySelector('.files-col-size');
+  assert.equal(size.textContent, '—');
+  item.folderPending = true;
+  made.setState({});
+  dom.runFrames();
+  assert.equal(size.textContent, '…');
+  item.folderPending = false;
+  item.folderInfo = { bytes: 0, capped: false, unreadable: 0 };
+  made.setState({});
+  dom.runFrames();
+  assert.equal(size.textContent, '0 B');
+  item.folderInfo = { bytes: 0, capped: false, unreadable: 1 };
+  made.setState({});
+  dom.runFrames();
+  assert.equal(size.textContent, '≥ 0 B');
+});
+
+test('a size resort keeps the middle viewport anchored to its measured focus and can show settled rows without sweeping unknown folders', async () => {
+  const { dom, made } = await view({ height: 180 });
+  const folders = Array.from({ length: 100 }, (_, n) => ({ name: `folder-${n}`, kind: 'folder' }));
+  // An initially unknown group in the middle of a long list.
+  made.setItems(folders);
+  made.restoreScroll(4 + 55 * 30);
+  made.setState({ focus: 's:folder-55', selected: new Set(['s:folder-55']) });
+  dom.runFrames();
+  folders[55].folderInfo = { bytes: 1 };
+  const moved = [folders[55], ...folders.filter(item => item !== folders[55])];
+  made.setItems(moved, { keepSizeAnchor: true });
+  dom.runFrames();
+  assert.equal(dom.scroller.scrollTop, 4);
+  // More measured entries moved above that focus. Keep it visible without exposing an unbounded
+  // succession of new unknown rows below it as the block of measured rows grows.
+  const settled = folders.slice(20, 40);
+  settled.forEach((item, index) => { item.folderInfo = { bytes: 200 + index }; });
+  const reordered = [...settled, folders[55], ...folders.filter(item => !settled.includes(item) && item !== folders[55])];
+  made.setItems(reordered, { keepSizeAnchor: true });
+  dom.runFrames();
+  const first = Math.max(0, Math.floor((dom.scroller.scrollTop - 4) / 30));
+  const last = Math.ceil((dom.scroller.scrollTop + 180 - 4) / 30) - 1;
+  assert.ok(first <= 20 && last >= 20, 'the previous focus stays within the viewport');
+  assert.ok(reordered.slice(first, last + 1).every(item => item.folderInfo), 'only settled rows are brought into view when enough exist');
+});

@@ -18,6 +18,10 @@ test('Turkish translator: catalogs, interpolation, counts, error codes and type 
   const tr = I.createTranslator('tr_TR.UTF-8');
   assert.equal(tr.language, 'tr');
   assert.equal(tr.t('Properties'), 'Özellikler');
+  assert.equal(tr.t('Calculating…'), 'Hesaplanıyor…');
+  assert.equal(tr.t('Size unavailable'), 'Boyut belirlenemedi');
+  assert.equal(tr.t('At least {size} (incomplete)', { size: '10 B' }), 'En az 10 B (eksik)');
+  assert.equal(tr.t('{size} (indexed estimate)', { size: '0 B' }), '0 B (dizin tahmini)');
   assert.equal(tr.t('“{name}” moved to the Trash', { name: 'a.txt' }), '“a.txt” Çöp Kutusuna taşındı');
   assert.equal(tr.t('Unknown key stays English'), 'Unknown key stays English');
   assert.equal(tr.count(1, 'item', 'items'), '1 öğe');
