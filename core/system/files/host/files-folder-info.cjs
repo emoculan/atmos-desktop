@@ -138,7 +138,7 @@ function createFolderInfo({ fs, gate, policy, current, mountOf, heavy = () => fa
       return;
     }
     if (job.changed || !job.waiters.size) return;
-    job.remote = workers?.run(real, rank(job), bytes => progress(job, bytes));
+    job.remote = workers?.run(real, rank(job), bytes => progress(job, bytes), job.root.stamp);
     if (!job.remote) { job.work.push({ node: job.root, end: false }); return; }
     // Resolve on the scheduler's next turn. Other requests can be admitted
     // while this tree is being measured, without occupying a gate slot.
@@ -469,4 +469,4 @@ function createFolderInfo({ fs, gate, policy, current, mountOf, heavy = () => fa
     },
   };
 }
-module.exports = { createFolderInfo };
+module.exports = { createFolderInfo, signature };

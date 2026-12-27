@@ -139,6 +139,10 @@ function dropOptionalExtensions(extensionsRoot, builtIn = readBuiltIn()) {
 
 module.exports = async function afterPack(context) {
   const resources = path.join(context.appOutDir, 'resources');
+  const x64 = 1; // electron-builder's Arch.x64. Never compile for a cross-build.
+  if (process.platform === 'linux' && context.electronPlatformName === 'linux' && process.arch === 'x64' && context.arch === x64) {
+    require('./files-folder-scan.cjs').buildFolderScan(path.join(resources, 'app'), { optional: true });
+  }
   const extensionsRoot = path.join(resources, 'extensions');
   // No extension is in this repository (3 November 2026), so electron-builder has none to copy here: a build
   // with none is what's made. Atmos reads this folder, its integrity list included, whatever it holds.

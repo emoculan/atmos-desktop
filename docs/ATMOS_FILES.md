@@ -27,10 +27,14 @@ column can show one lower bound (≥) while counting continues. Selection
 totals wait for the measurement. If Files cannot read everything or reaches
 a safety limit, the final result remains marked as incomplete.
 
-On supported local Linux filesystems, background workers continue beyond
-20,000 entries in short, cancellable turns. Each walk has up to 12 seconds of
-active work and a bounded directory queue. The shared fallback for network,
-FUSE and unknown filesystems keeps the 20,000-entry and two-second limits.
+On recognized local Linux filesystems, background scans continue past
+20,000 entries. On x64 Linux builds with a C compiler and Linux headers,
+the package includes a small scanner that reads metadata and skips symlink
+targets. At most two walks run at once, or one under high load. A transfer
+reduces that to one. Each helper has a 12-second CPU budget and a 30-second
+watchdog that excludes queue and pause time. If the helper or `openat2`
+is unavailable, Files uses the local JavaScript worker. Network, FUSE and
+unknown filesystems keep the shared 20,000-entry and two-second limits.
 Files keeps up to 128 requested totals separate from intermediate results.
 Reopening a folder can reuse its measured rows for up to 15 seconds. The
 original expiry still applies after navigation. Writes that Files detects
@@ -52,6 +56,7 @@ again in the background. Removing the cache while Files is closed is safe.
 | `host/files-paths.cjs` | Where Files may read and write. Every path goes through it |
 | `host/files-host.cjs` | Listing, making, renaming, reading and saving |
 | `host/files-folder-info.cjs`, `files-folder-workers.cjs`, `files-size-hints.cjs` | Folder measurements, local worker threads and recent totals |
+| `host/files-folder-native.cjs`, `linux/native/files-folder-scan.c`, `scripts/build/files-folder-scan.cjs` | Linux scan scheduling, metadata traversal and optional build step |
 | `host/files-transfer.cjs`, `files-trash.cjs`, `files-journal.cjs` | Copy and move, the Trash, undo |
 | `host/files-sandbox.cjs` | The sandbox for thumbnails, song tags and converting |
 | `host/files-index*.cjs` | The index, in a process of its own |

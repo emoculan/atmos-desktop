@@ -1,0 +1,5 @@
+PASS  Cross-build left the helper out
+PASS  Missing build compiler left the JavaScript fallback available
+PASS  Linux x64 package hook installed an executable helper
+PASS  Hook and standalone helper binaries matched byte for byte
+PASS  C compiler warnings treated as errors (syntax-only)

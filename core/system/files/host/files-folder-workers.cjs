@@ -3,15 +3,20 @@ const { Worker, isMainThread, parentPort, workerData } = require('node:worker_th
 const { availableParallelism } = require('node:os');
 const { dirname } = require('node:path').posix;
 const P = require('./files-paths.cjs');
+const { helper, createNativeScans } = require('./files-folder-native.cjs');
 
 // Keep local metadata loops off the Electron event loop and the shared libuv
 // pool. Network, FUSE and unrecognised mounts retain the original gated walk.
 const LOCAL = new Set(['btrfs', 'ext2', 'ext3', 'ext4', 'xfs', 'f2fs', 'tmpfs', 'overlay', 'zfs']);
 function createFolderWorkers({ mountFor, mounts, heavy, onDirty, limit = Math.min(2, availableParallelism()) }) {
+  // One controller owns the whole native process budget, across all windows.
+  // Development checkouts and old packages retain the original JS workers.
+  const native = process.platform === 'linux' && require('node:fs').existsSync(helper);
+  if (native) limit = 1;
   const pool = new Set();
   let nextId = 0, disabled = false, closed = false;
   function start() {
-    const thread = new Worker(__filename, { workerData: 'folder-sizes', env: {}, execArgv: [] });
+    const thread = new Worker(__filename, { workerData: { type: 'folder-sizes', native }, env: {}, execArgv: [] });
     const calls = new Map();
     const lane = { thread, calls, mounts: null, busy: false };
     pool.add(lane);
@@ -24,16 +29,28 @@ function createFolderWorkers({ mountFor, mounts, heavy, onDirty, limit = Math.mi
         if (closed) call.reject(Object.assign(new Error('Worker stopped'), { code: 'ECANCELED' }));
         else call.resolve(null); // Fall back if a worker cannot start or exits.
       }
+      const drain = native && calls.size && thread.threadId !== -1;
       calls.clear();
-      void thread.terminate();
+      if (!drain) { void thread.terminate(); return; }
+      // Let the controller reap its children, including paused ones, before
+      // terminating its thread. Keep a last resort for a wedged controller.
+      const timer = setTimeout(() => void thread.terminate(), 1500);
+      thread.once('exit', () => clearTimeout(timer));
+      thread.postMessage({ shutdown: true });
     }
     lane.stop = stop;
     thread.on('error', () => { disabled = true; stop(); });
     thread.on('exit', stop);
-    thread.on('message', ({ id, info, records, error, dirty, progress }) => {
+    thread.on('message', ({ id, info, records, error, dirty, progress, managed, drained }) => {
+      if (drained) { void thread.terminate(); return; }
       if (dirty) { if (!closed) onDirty?.(dirty); return; }
       const call = calls.get(id);
       if (!call) return;
+      if (managed !== undefined) {
+        clearTimeout(call.timeout);
+        call.timeout = managed ? null : setTimeout(call.timedOut, 30000);
+        return;
+      }
       if (progress !== undefined) { call.onProgress?.(progress); return; }
       calls.delete(id);
       clearTimeout(call.timeout);
@@ -47,7 +64,7 @@ function createFolderWorkers({ mountFor, mounts, heavy, onDirty, limit = Math.mi
     });
     return lane;
   }
-  function run(where, priority, onProgress) {
+  function run(where, priority, onProgress, stamp) {
     if (closed || disabled || heavy() || !LOCAL.has(mountFor(where)?.fsType)) return null;
     let lane = [...pool].sort((a, b) => a.calls.size - b.calls.size)[0];
     if (!lane || (lane.calls.size && pool.size < limit)) {
@@ -72,13 +89,13 @@ function createFolderWorkers({ mountFor, mounts, heavy, onDirty, limit = Math.mi
       lane.mounts = table;
     }
     const promise = new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => {
+      const timedOut = () => {
         disabled = true;
         reject(Object.assign(new Error('Folder timed out'), { code: 'ETIMEDOUT' }));
         stop();
-      }, 30000);
-      calls.set(id, { resolve, reject, timeout, onProgress });
-      thread.postMessage({ id, where, priority, watch: !!onDirty });
+      };
+      calls.set(id, { resolve, reject, timedOut, timeout: setTimeout(timedOut, 30000), onProgress });
+      thread.postMessage({ id, where, priority, stamp, watch: !!onDirty });
     });
     return { promise, control(value) { if (calls.has(id)) thread.postMessage({ id, priority: value }); } };
   }
@@ -95,6 +112,7 @@ function serve() {
   const { createGate } = require('./files-gate.cjs');
   const { createFolderInfo } = require('./files-folder-info.cjs');
   const owner = { key: 1 };
+  const native = workerData.native ? createNativeScans() : null;
   const results = new Map();
   let points = new Set(), busy = false;
   function mountOf(where) {
@@ -145,14 +163,36 @@ function serve() {
     },
   });
   parentPort.on('message', async msg => {
+    if (msg.shutdown) {
+      await native?.close();
+      parentPort.postMessage({ drained: true });
+      return;
+    }
     if ('points' in msg) { points = new Set(msg.points); return; }
-    if ('busy' in msg) { busy = msg.busy; return; }
-    if ('invalidate' in msg) { sizes.invalidate(msg.invalidate); return; }
+    if ('busy' in msg) { busy = msg.busy; native?.setBusy(busy); return; }
+    if ('invalidate' in msg) { sizes.invalidate(msg.invalidate); native?.invalidate(msg.invalidate); return; }
     const { id, where, priority } = msg;
-    if (!where) { sizes.control(owner, id, priority); return; }
+    if (!where) {
+      if (!native?.control(id, priority)) sizes.control(owner, id, priority);
+      return;
+    }
     try {
+      // Known submounts go through the mount-aware walker, even for bind
+      // mounts on the same device. The helper also checks at open time.
+      const progress = value => parentPort.postMessage({ id, progress: value });
+      if (native && !P.HIDDEN_ROOTS.some(root => P.isInside(where, root)) &&
+          ![...points].some(point => point !== where && P.isInside(point, where))) {
+        parentPort.postMessage({ id, managed: true });
+        const answer = await native.run(id, where, mountOf(where), msg.stamp, priority, progress);
+        if (answer) {
+          if (msg.watch && !busy) for (const dir of answer.watches || []) watch(dir);
+          parentPort.postMessage({ id, info: answer.info, records: answer.records });
+          return;
+        }
+        parentPort.postMessage({ id, managed: false });
+      }
       const info = await sizes.info(P.toIpc(where), {
-        owner, id, priority, onProgress: progress => parentPort.postMessage({ id, progress }),
+        owner, id, priority, onProgress: progress,
       });
       const result = results.get(where);
       results.delete(where);
@@ -166,5 +206,5 @@ function serve() {
     }
   });
 }
-if (!isMainThread && workerData === 'folder-sizes') serve();
+if (!isMainThread && workerData?.type === 'folder-sizes') serve();
 module.exports = { createFolderWorkers };
