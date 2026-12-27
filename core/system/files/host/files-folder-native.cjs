@@ -2,7 +2,7 @@
 // One scheduler in a Files worker. The command is a fixed part of the
 // package, never a PATH lookup, renderer setting or runtime compilation.
 const { spawn } = require('node:child_process');
-const { availableParallelism, loadavg } = require('node:os');
+const { createScanBudget } = require('./files-folder-load.cjs');
 const P = require('./files-paths.cjs');
 const { signature } = require('./files-folder-info.cjs');
 const helper = require('node:path').join(__dirname, 'atmos-folder-scan');
@@ -63,9 +63,23 @@ function decode(text, job) {
   return result || null;
 }
 
-function createNativeScans({ command = helper, cpus = availableParallelism(), load = loadavg, launch = spawn, timeout = 30000 } = {}) {
+function createNativeScans({ command = helper, budget = createScanBudget(), launch = spawn, timeout = 30000 } = {}) {
   const jobs = new Map();
   let busy = false, disabled = false;
+  let poll, slots;
+
+  function sample() {
+    const next = budget.sample(busy);
+    if (next === slots) return;
+    slots = next;
+    schedule();
+  }
+
+  function stopPolling() {
+    clearInterval(poll);
+    poll = null;
+    budget.idle();
+  }
 
   function terminate(job) {
     if (job.reaping) return;
@@ -154,6 +168,7 @@ function createNativeScans({ command = helper, cpus = availableParallelism(), lo
   }
 
   function schedule() {
+    if (!jobs.size) { stopPolling(); return; }
     const all = [...jobs.values()];
     const live = all.filter(job => job.child);
     if (live.some(job => job.stalled)) {
@@ -166,9 +181,7 @@ function createNativeScans({ command = helper, cpus = availableParallelism(), lo
     if (disabled) for (const job of all) {
       if (!job.child) { jobs.delete(job.id); job.resolve(null); }
     }
-    // At most two active walks. Keep up to two additional paused handles
-    // so the selection can overtake a long background scan without a restart.
-    const slots = busy || cpus < 2 || load()[0] >= cpus * 0.75 ? 1 : 2;
+    if (!jobs.size) { stopPolling(); return; }
     const ranked = all.filter(job => jobs.has(job.id) && !job.stopped && !job.expired && !job.preempted)
       .sort((a, b) => b.priority - a.priority || Number(!!b.child) - Number(!!a.child));
     const active = ranked.slice(0, Math.max(0, slots - (jobs.size - ranked.length)));
@@ -212,6 +225,10 @@ function createNativeScans({ command = helper, cpus = availableParallelism(), lo
   return {
     run(id, where, mount, stamp, priority, progress) {
       if (disabled || where === '/') return null;
+      if (!poll) {
+        slots = budget.sample(busy);
+        poll = setInterval(sample, 125);
+      }
       return new Promise((resolve, reject) => {
         jobs.set(id, { id, where, mount, stamp, priority, progress, resolve, reject, remaining: timeout });
         schedule();
@@ -225,9 +242,13 @@ function createNativeScans({ command = helper, cpus = availableParallelism(), lo
       schedule();
       return true;
     },
-    setBusy(value) { busy = value; schedule(); },
+    setBusy(value) {
+      busy = value;
+      if (poll) sample();
+    },
     async close() {
       disabled = true;
+      stopPolling();
       const exits = [];
       for (const job of jobs.values()) {
         if (job.child) exits.push(new Promise(resolve => job.child.once('close', resolve)));

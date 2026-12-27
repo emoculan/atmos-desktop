@@ -200,7 +200,7 @@ test('a worker respects nested mounts, and incomplete measurements never become 
   } finally { await host.stopFolderWorkers(); }
 });
 
-test('remote and busy destinations stay on the gated path, and a cancelled local call releases its slot', async t => {
+test('remote and busy JS walks stay gated, a packaged local walk can start throttled', async t => {
   const { root } = fixture(t);
   let busy = false, fsType = 'nfs';
   const pool = createFolderWorkers({ mountFor: () => ({ fsType }), mounts: () => [{ mountPoint: '/' }], heavy: () => busy });
@@ -208,7 +208,10 @@ test('remote and busy destinations stay on the gated path, and a cancelled local
     assert.equal(pool.run(root, 0), null);
     fsType = 'btrfs';
     busy = true;
-    assert.equal(pool.run(root, 0), null);
+    const during = pool.run(root, 0);
+    if (process.platform === 'linux' && fs.existsSync(path.join(__dirname, 'atmos-folder-scan'))) {
+      assert.equal((await during.promise).info.bytes, 0);
+    } else assert.equal(during, null);
     busy = false;
     const task = pool.run(root, 0);
     task.control(-1);

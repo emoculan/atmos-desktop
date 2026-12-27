@@ -65,23 +65,26 @@ function createFolderWorkers({ mountFor, mounts, heavy, onDirty, limit = Math.mi
     return lane;
   }
   function run(where, priority, onProgress, stamp) {
-    if (closed || disabled || heavy() || !LOCAL.has(mountFor(where)?.fsType)) return null;
+    if (closed || disabled || !LOCAL.has(mountFor(where)?.fsType) || (!native && heavy())) return null;
     let lane = [...pool].sort((a, b) => a.calls.size - b.calls.size)[0];
     if (!lane || (lane.calls.size && pool.size < limit)) {
       try { lane = start(); } catch { disabled = true; return null; }
     }
     const { thread, calls } = lane;
+    function syncBusy() {
+      const busy = heavy();
+      if (lane.busy !== busy) thread.postMessage({ busy: lane.busy = busy });
+    }
     // Cancelled calls still count until the worker responds. Rapid scrolling
     // cannot grow the message queue without bound on a stalled disk.
     if (calls.size >= 32) return null;
     clearTimeout(lane.idle);
     if (!calls.size) {
       thread.ref();
-      lane.poll = setInterval(() => {
-        const busy = heavy();
-        if (lane.busy !== busy) thread.postMessage({ busy: lane.busy = busy });
-      }, 60).unref();
+      lane.poll = setInterval(syncBusy, 60).unref();
     }
+    // A transfer may start or finish while this worker has no pending calls.
+    syncBusy();
     const id = ++nextId;
     const table = mounts();
     if (table !== lane.mounts) {

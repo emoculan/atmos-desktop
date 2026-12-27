@@ -9,3 +9,4 @@
 | [Startup and navigation](verifications/20261228-0055-tester-folder-startup.md) | Tester | 2026-12-28 | 08-files-folder-sizes | Verified | Seven paired runs with indexing off, CPU and storage counters, copy latency and standalone checks |
 | [Visible totals and large folders](verifications/20261228-0149-tester-visible-totals.md) | Tester | 2026-12-28 | 08-files-folder-sizes | Verified | Large local walks, cache isolation, 150 paired phases and 18 early navigation samples |
 | [Native local measurements](verifications/20261228-0220-tester-native-scan.md) | Tester | 2026-12-28 | 08-files-folder-sizes | Verified | Linux scanner, bounded scheduling, 168 paired observations and a separate concurrency comparison |
+| [Adaptive scan limits](verifications/20261228-0235-tester-adaptive-scans.md) | Tester | 2026-12-28 | 08-files-folder-sizes | Verified | Active helper counts, pressure and transfer response, recovery and paired navigation timings |

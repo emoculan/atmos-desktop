@@ -63,7 +63,7 @@ test('packaged Linux scanner matches logical sizes, raw paths and a verified roo
 test('a broken packaged helper falls back to the worker and respects nested mounts', async t => {
   if (process.platform !== 'linux') return t.skip('Linux only');
   const dir = temp(t);
-  for (const file of ['workers', 'info', 'native'].map(s => 'folder-' + s).concat('paths', 'gate')) {
+  for (const file of ['workers', 'info', 'native', 'load'].map(s => 'folder-' + s).concat('paths', 'gate')) {
     const name = 'files-' + file + '.cjs';
     fs.copyFileSync(path.join(__dirname, name), path.join(dir, name));
   }
@@ -85,9 +85,9 @@ test('a broken packaged helper falls back to the worker and respects nested moun
   assert.equal(info.unreadable, 1);
 });
 
-function controlled(cpus = 8, load = () => [0], timeout) {
+function controlled(slots = 2, timeout, budget = { sample: busy => busy ? 1 : slots, idle() {} }) {
   const children = [];
-  const scans = createNativeScans({ cpus, load, timeout, launch() {
+  const scans = createNativeScans({ budget, timeout, launch() {
     const child = Object.assign(new EventEmitter(), {
       stdin: new PassThrough(), stdout: new PassThrough(), signals: [],
       kill(signal) { this.signals.push(signal); },
@@ -99,6 +99,52 @@ function controlled(cpus = 8, load = () => [0], timeout) {
   const run = (id, progress = assert.fail) => scans.run(id, '/dir/' + id, '/', null, 0, progress);
   return { scans, children, run };
 }
+
+test('ongoing walks shrink from four to two to one without new requests or restarts', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  let slots = 4, samples = 0;
+  const budget = { sample(busy) { samples++; return busy ? 1 : slots; }, idle() {} };
+  const { scans, children, run } = controlled(4, undefined, budget);
+  const jobs = [run(1), run(2), run(3), run(4), run(5)];
+  assert.equal(children.length, 4);
+  assert.equal(samples, 1);
+  const active = () => children.filter(c => c.signals.at(-1) !== 'SIGSTOP').length;
+  slots = 2;
+  t.mock.timers.tick(125);
+  assert.equal(active(), 2);
+  scans.setBusy(true);
+  assert.equal(active(), 1);
+  scans.control(4, 2);
+  assert.equal(children[3].signals.at(-1), 'SIGCONT');
+  assert.equal(active(), 1);
+  scans.setBusy(false);
+  assert.equal(active(), 2);
+  slots = 4;
+  t.mock.timers.tick(125);
+  assert.equal(active(), 4);
+  assert.equal(children.length, 4);
+  for (const c of children) assert.ok(!c.signals.includes('SIGKILL'));
+  scans.invalidate('/dir');
+  for (const c of children) c.done();
+  await Promise.all(jobs);
+  const before = samples;
+  t.mock.timers.tick(1000);
+  assert.equal(samples, before);
+});
+
+test('a selection preempts a full four-way walk and cancellation holds the process slot', async () => {
+  const { scans, children, run } = controlled(4);
+  const jobs = [run(1), run(2), run(3), run(4), run(5)];
+  scans.control(5, 2);
+  assert.equal(children[3].signals.at(-1), 'SIGKILL');
+  assert.equal(children.length, 4);
+  children[3].done();
+  assert.equal(children[4].stdin.read().toString(), '/dir/5');
+  children[4].done();
+  assert.equal(children[5].stdin.read().toString(), '/dir/4');
+  for (const i of [0, 1, 2, 5]) children[i].done();
+  await Promise.all(jobs);
+});
 
 test('one worker bounds scans, pauses for transfers and keeps cancelled slots until close', async () => {
   const { scans, children, run } = controlled();
@@ -159,7 +205,7 @@ test('a full pool requeues a displaced walk only after its process exits', async
 });
 
 test('queue and pause time do not expire unrelated scans', async () => {
-  const { scans, children, run } = controlled(2, () => [0], 25);
+  const { scans, children, run } = controlled(2, 25);
   const expired = run(1), paused = run(2), queued = run(3);
   scans.setBusy(true);
   await assert.rejects(expired, { code: 'ETIMEDOUT' });
@@ -172,7 +218,7 @@ test('queue and pause time do not expire unrelated scans', async () => {
 });
 
 test('a stuck child keeps its slot without stranding queued or future requests', async () => {
-  const { children, run } = controlled(1, () => [0], 20);
+  const { children, run } = controlled(1, 20);
   const expired = run(1), queued = run(2);
   await Promise.all([expired, queued].map(task => assert.rejects(task, { code: 'ETIMEDOUT' })));
   await assert.rejects(run(3), { code: 'ETIMEDOUT' });
@@ -184,7 +230,7 @@ test('a stuck child keeps its slot without stranding queued or future requests',
 });
 
 test('busy hosts use one scan and unsupported kernels stop further launches', async () => {
-  const { children, run } = controlled(8, () => [6]);
+  const { children, run } = controlled(1);
   const jobs = Array.from({ length: 5 }, (_, i) => run(i));
   assert.equal(children.length, 1);
   children[0].done(3);

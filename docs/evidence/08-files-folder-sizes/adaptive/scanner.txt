@@ -1,0 +1,45 @@
+✔ idle capacity respects hardware, high initial load and unavailable Linux statistics (1.140135ms)
+✔ CPU time, iowait and short pressure spikes throttle on the first measured delta (0.564284ms)
+✔ a transfer wins immediately and recovery needs 500 ms of consecutive low pressure (0.420728ms)
+✔ a moderately loaded host can settle at two scans after a transfer (3.530874ms)
+✔ packaged Linux scanner matches logical sizes, raw paths and a verified root (96.872229ms)
+✔ a broken packaged helper falls back to the worker and respects nested mounts (22.500894ms)
+✔ ongoing walks shrink from four to two to one without new requests or restarts (2.305419ms)
+✔ a selection preempts a full four-way walk and cancellation holds the process slot (0.936978ms)
+✔ one worker bounds scans, pauses for transfers and keeps cancelled slots until close (0.378101ms)
+✔ a selection overtakes long walks even during a transfer (0.306575ms)
+✔ a full pool requeues a displaced walk only after its process exits (0.289247ms)
+✔ queue and pause time do not expire unrelated scans (24.959971ms)
+✔ a stuck child keeps its slot without stranding queued or future requests (39.947296ms)
+✔ busy hosts use one scan and unsupported kernels stop further launches (0.246272ms)
+✔ shutdown kills paused children, discards the queue and waits for close (0.468332ms)
+✔ partial counts never populate exact caches, incomplete or unsafe records fall back (0.357522ms)
+✔ worker sizes cover hidden files, non-UTF8, symlinks and subtrees without building the file index (31.993788ms)
+✔ a large sibling cannot evict a requested total, and a deep write still invalidates it (52.420312ms)
+✔ a local worker finishes past 20,000 entries and reuses the complete total on return (169.167017ms)
+✔ opening a measured folder keeps both immediate totals across deep subtree churn (49.774263ms)
+✔ requested rows expire without extending their lifetime on listing or promotion (2.207989ms)
+(node:3541948) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file://./core/system/files/model.js is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to ./package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ after restart a deep edit can only see an approximate old total before verification (30.767366ms)
+✔ hints are bounded, expire and cannot follow a symlink or reuse a different identity (2.326881ms)
+✔ a worker respects nested mounts, and incomplete measurements never become hints (12.789282ms)
+✔ remote and busy JS walks stay gated, a packaged local walk can start throttled (12.015499ms)
+✔ a short row beyond the first five requests can finish before any long sibling (1.59674ms)
+✔ cancelled requests still awaiting the worker cannot fill an unbounded channel (12.34603ms)
+✔ indexed totals supersede a persisted estimate and a live measurement supersedes both (0.277166ms)
+✔ a failed hint write leaves no partial file and preserves the last complete snapshot (2.376541ms)
+✔ shutdown cancels outstanding work without starting another scan (1.247452ms)
+✔ reading and writing hints share one gate slot even during a slow load (0.558435ms)
+✔ two flushes separated by a change while loading never overlap (0.880428ms)
+✔ an in-place external edit refreshes only its visible ancestor (197.003098ms)
+ℹ tests 33
+ℹ suites 0
+ℹ pass 33
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 642.455569
