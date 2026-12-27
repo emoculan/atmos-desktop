@@ -1,0 +1,13 @@
+QA initial {"rows":{"Blue":"","Empty":"","Green":"","plain.txt":"99 B"},"footer":"4 öğe","preview":"","marks":"Blue,Green,Empty"}
+QA GTK and UI Blue,Green,Empty
+QA drag { width: 1520, height: 820 }
+QA GTK and UI Green,Empty,Blue
+QA reordered { width: 1520, height: 820 }
+QA GTK and UI Blue,Green,Empty
+QA GTK and UI Blue,Green,Empty
+QA menu Yukarı taşı
+QA GTK and UI Green,Blue,Empty
+QA menu Aşağı taşı
+QA GTK and UI Blue,Green,Empty
+QA normal click navigated
+QA PASS pins

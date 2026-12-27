@@ -87,3 +87,35 @@ test('a bookmark moved up and down among the bookmarks (other lines left where t
   assert.equal(moveBookmark(text, '/home/me/C', 1), text, 'the last can\'t go down');
   assert.ok(moveBookmark(text, '/home/me/A', 1).split('\n')[1] === 'sftp://server/x', 'a line that isn\'t a folder stays put');
 });
+
+test('a bookmark dragged before or after another keeps the raw URIs, labels and other lines', () => {
+  const odd = '/home/me/\xff';
+  const label = Buffer.from('Café', 'utf8').toString('latin1');
+  const first = 'file://localhost/home/me/A%20A First  ';
+  const second = 'file:///home/me/B Bee';
+  const third = `file:///home/me/%ff ${label}`;
+  const last = 'file:///home/me/D';
+  const text = [first, 'sftp://server/path', second, '', third, 'file:///bad%zz', last].join('\n');
+  const { moveBookmarkRelative: move } = places;
+  assert.equal(move(text, '/home/me/A A', '/home/me/D', 'after'),
+    [second, 'sftp://server/path', third, '', last, 'file:///bad%zz', first].join('\n'));
+  assert.equal(move(text + '\n', odd, '/home/me/A A', 'before'),
+    [third, 'sftp://server/path', first, '', second, 'file:///bad%zz', last, ''].join('\n'));
+  assert.equal(move(text, '/home/me/D', '/home/me/B', 'before'),
+    [first, 'sftp://server/path', last, '', second, 'file:///bad%zz', third].join('\n'));
+  assert.equal(move(text, '/home/me/B', '/home/me/D', 'before'),
+    [first, 'sftp://server/path', third, '', second, 'file:///bad%zz', last].join('\n'));
+});
+
+test('a relative bookmark move that is already in place or has a stale or ambiguous path leaves the file alone', () => {
+  const text = 'file:///a A\nsftp://server/path\nfile:///b B';
+  const { moveBookmarkRelative: move } = places;
+  for (const [from, to, side] of [
+    ['/a', '/b', 'before'], ['/b', '/a', 'after'], ['/a', '/a', 'after'],
+    ['/gone', '/b', 'after'], ['/a', '/gone', 'before'], ['/a', '/b', 'middle'],
+  ]) assert.equal(move(text, from, to, side), text);
+  const duplicate = text + '\nfile://localhost/a Also A\n';
+  assert.equal(move(duplicate, '/a', '/b', 'after'), duplicate);
+  assert.equal(move(duplicate, '/b', '/a', 'before'), duplicate);
+  assert.equal(move(null, '/a', '/b', 'before'), null);
+});

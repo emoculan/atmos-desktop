@@ -570,6 +570,7 @@ contextBridge.exposeInMainWorld('atmosCore', {
       unbookmark: where => call('files:unbookmark', where),
       renameBookmark: (where, label) => call('files:rename-bookmark', where, String(label)),
       moveBookmark: (where, step) => call('files:move-bookmark', where, step < 0 ? -1 : 1),
+      moveBookmarkRelative: (where, target, side) => call('files:move-bookmark-relative', where, target, side),
       prefs: () => call('files:prefs'),
       setPrefs: change => call('files:set-prefs', change),
       copyText: text => call('files:copy-text', String(text)),

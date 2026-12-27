@@ -106,6 +106,7 @@ function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => n
   const HOME = bytes(home);
   const CONFIG = bytes(configHome);
   const BOOKMARKS = posix.join(CONFIG, 'gtk-3.0', 'bookmarks');
+  let bookmarkWrites = Promise.resolve();
   // Atmos's own cache ($XDG_CACHE_HOME/atmos: the weather line, say): never given away or changed by Files.
   const ATMOS_CACHE = posix.join(cacheHome ? bytes(cacheHome) : posix.dirname(bytes(thumbnails)), 'atmos');
   // Atmos Files' index ($XDG_DATA_HOME/atmos/files-index, files-index.cjs): the same.
@@ -1390,17 +1391,29 @@ function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => n
     async bookmark(value, label = '') {
       await current();
       const { path: where } = await P.resolveRead(fsp, live, value);
-      await writeBookmarks(places.addBookmark(await bookmarksNow(), where, label));
+      await updateBookmarks(text => places.addBookmark(text, where, label));
     },
     async unbookmark(value) {
-      await writeBookmarks(places.removeBookmark(await bookmarksNow(), P.pathFromIpc(value)));
+      const where = P.pathFromIpc(value);
+      await updateBookmarks(text => places.removeBookmark(text, where));
     },
     async renameBookmark(value, label) {
-      await writeBookmarks(places.renameBookmark(await bookmarksNow(), P.pathFromIpc(value), label));
+      const where = P.pathFromIpc(value);
+      await updateBookmarks(text => places.renameBookmark(text, where, label));
     },
     /** A bookmark one up (`step` -1) or down (+1) in the sidebar's Places. */
     async moveBookmark(value, step) {
-      await writeBookmarks(places.moveBookmark(await bookmarksNow(), P.pathFromIpc(value), step < 0 ? -1 : 1));
+      const where = P.pathFromIpc(value);
+      await updateBookmarks(text => places.moveBookmark(text, where, step < 0 ? -1 : 1));
+    },
+    /** A bookmark moved beside another bookmark (whose current place decides where). */
+    async moveBookmarkRelative(value, target, side) {
+      if (side !== 'before' && side !== 'after') throw fail('EINVAL', 'Not a bookmark position');
+      // Validate the IPC paths, then match the exact bytes from the bookmark's URI.
+      P.pathFromIpc(value);
+      P.pathFromIpc(target);
+      const where = P.bytesFromIpc(value), there = P.bytesFromIpc(target);
+      await updateBookmarks(text => places.moveBookmarkRelative(text, where, there, side));
     },
 
     /** Its window closed or reloaded: its watches, undo and plans go, its transfers stop. */
@@ -1465,6 +1478,16 @@ function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => n
   /** The bookmarks to change: none yet is null, but one that can't be read is never written over. */
   async function bookmarksNow() {
     try { return (await fsp.readFile(P.fsPath(BOOKMARKS))).toString('latin1'); } catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+  }
+  /** Each window's change applied to the latest file, one read/rename at a time. */
+  function updateBookmarks(change) {
+    const done = bookmarkWrites.then(async () => {
+      const before = await bookmarksNow();
+      const after = change(before);
+      if (after !== before) await writeBookmarks(after);
+    });
+    bookmarkWrites = done.catch(() => {});
+    return done;
   }
   async function writeBookmarks(text) {
     const file = await realOrSelf(BOOKMARKS); // a link (kept with your dotfiles, say) stays one
