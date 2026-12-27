@@ -59,6 +59,7 @@ const { createSearches, searchTestEnv } = require('./files-search.cjs');
 const { createWatch } = require('./files-watch.cjs');
 const { createOpener } = require('./files-open.cjs');
 const { gateFs } = require('./files-gate.cjs');
+const { createFolderInfo } = require('./files-folder-info.cjs');
 const { createMediaTokens, serveMedia, sniff, sniffAudio, SNIFF_BYTES } = require('./files-media.cjs');
 const { createSandbox, TOOL_LIMITS } = require('./files-sandbox.cjs');
 const TOOLS = require('./files-tools.cjs');
@@ -86,8 +87,6 @@ const MAX_COVER_BYTES = 10 * 1024 * 1024;
 const MAX_COVER_SCAN = 10000; // names looked at in a song's folder for one
 const MAX_INFOS = 500;         // entries looked up at once (a watch's changes)
 const MAX_THUMBS = 400;        // thumbnails asked for at once (what a tab shows)
-const FOLDER_ENTRIES = 20000;  // a folder's size: entries walked at most…
-const FOLDER_MS = 2000;        // …and for at most this long
 const REFRESH_MS = 5000;
 const MAX_TOOL_ITEMS = 500;      // files converted, or items zipped, at once
 const TOOL_MS = 6 * 60 * 60 * 1000; // a tool's run at most (a long video)
@@ -102,7 +101,7 @@ const fail = (code, message) => Object.assign(new Error(message), { code });
 function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => new Set(), removableOffers = () => [], appEnv = null, entryFor = () => null, execFor = () => null, findTerminal = () => findSystemBin('konsole') || findSystemBin('alacritty'), procIo, readMountinfo = null, home, user, uid, userData, thumbnails, dataHome, configHome, cacheHome = null, sandbox = null, forkSearch = null, now = () => new Date() }) {
   // Every call through a gate: a hung mount holds two of the main process's threads at most (files-gate.cjs).
   const fsp = gateFs(fs.promises);
-  let folderRead = Promise.resolve(); // one walk across all Files windows, leaving a gate slot for other work
+  let folderSizes;
   const bytes = text => Buffer.from(text, 'utf8').toString('latin1');
   const HOME = bytes(home);
   const CONFIG = bytes(configHome);
@@ -152,15 +151,16 @@ function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => n
       protected: await Promise.all(roots.protected.map(realOrSelf)),
     });
     refreshed = Date.now();
+    setFolderMounts(mounts);
   }
   // The policy as of at most REFRESH_MS ago (each action asks; a drive plugged in is seen within that).
   const current = async () => {
     if (Date.now() - refreshed > REFRESH_MS) await refresh();
   };
   // The mount holding a real path (the longest mount point it's inside).
-  const mountFor = real => {
+  const mountFor = (real, table = mounts) => {
     let best = null;
-    for (const mount of mounts) if (P.isInside(real, mount.mountPoint) && (!best || mount.mountPoint.length > best.mountPoint.length)) best = mount;
+    for (const mount of table) if (P.isInside(real, mount.mountPoint) && (!best || mount.mountPoint.length > best.mountPoint.length)) best = mount;
     return best;
   };
   const mountOf = real => mountFor(real)?.mountPoint ?? null;
@@ -305,11 +305,33 @@ function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => n
 
   // ── Tools: one at a time per window, stopped as the window goes ──
   const toolRuns = new Map(); // owner key -> AbortController
+  // A size walk only needs mount boundaries and the existing read policy.
+  // It never resolves writable roots or replaces the foreground policy.
+  let folderMounts = [], folderRefreshed = 0;
+  function setFolderMounts(found) {
+    if (JSON.stringify(found) !== JSON.stringify(folderMounts)) folderSizes.invalidate();
+    folderMounts = found;
+    folderRefreshed = Date.now();
+  }
+  async function currentFolderMounts(io) {
+    if (Date.now() - folderRefreshed <= REFRESH_MS) return;
+    const text = readMountinfo ? await readMountinfo() : (await io.readFile(P.fsPath('/proc/self/mountinfo'))).toString('latin1');
+    if (text == null) throw fail('EIO', 'Cannot read mounts');
+    setFolderMounts(places.parseMountinfo(text));
+  }
+  folderSizes = createFolderInfo({
+    fs: fs.promises, gate: fsp.gate, policy: live, current: currentFolderMounts,
+    mountOf: real => mountFor(real, folderMounts)?.mountPoint ?? null,
+    heavy: () => transfers.busy() || toolRuns.size > 0,
+    now: () => Number(now()),
+  });
   async function withTool(owner, fn) {
     if (toolRuns.has(owner.key)) throw fail('EBUSY', 'Another is still going');
     const run = new AbortController();
     toolRuns.set(owner.key, run);
-    try { return await fn(run.signal); } finally { if (toolRuns.get(owner.key) === run) toolRuns.delete(owner.key); }
+    folderSizes.invalidate();
+    try { return await fn(run.signal); }
+    finally { folderSizes.invalidate(); if (toolRuns.get(owner.key) === run) toolRuns.delete(owner.key); }
   }
   /** A hidden part file in `dir` for a result called `name`, made new (never over anything): { handle, part }. */
   async function partFile(dir, name) {
@@ -590,7 +612,7 @@ function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => n
         }
         const after = await handle.stat();
         return { size: after.size, mtime: after.mtimeMs };
-      } finally { await handle.close(); }
+      } finally { folderSizes.invalidate(real); await handle.close(); }
     },
 
     /**
@@ -808,67 +830,9 @@ function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => n
       thumbWaiters.delete(`${owner.key}\0${tab}`);
     },
 
-    /**
-     * A folder's contents and apparent file bytes, without following links. The walk is bounded;
-     * capped or unreadable contents mean that the result is a lower bound.
-     */
-    folderInfo(value) {
-      const result = folderRead.then(async () => {
-        await current();
-        const started = Date.now();
-        const { path: asked, real } = await P.resolveRead(fsp, live, value);
-        const rootStat = await fsp.lstat(P.fsPath(asked));
-        if (!rootStat.isDirectory()) throw fail('ENOTDIR', 'Not a folder');
-        const out = { items: 0, files: 0, folders: 0, bytes: 0, capped: false, unreadable: 0 };
-        const stack = [{ dir: real, original: rootStat }];
-        const seen = new Set();
-        let walked = 0;
-        const timedOut = () => Date.now() - started >= FOLDER_MS;
-        const capped = () => walked >= FOLDER_ENTRIES || timedOut();
-        walk: while (stack.length) {
-          if (capped()) { out.capped = true; break; }
-          const { dir, original } = stack.pop();
-          let handle;
-          try {
-            // A replaced directory, linked path, denied subtree or bind-mount cycle can't be walked.
-            if (!live.mayRead(dir) || await P.realOf(fsp, dir) !== dir) throw fail('EACCES', 'Not a readable folder');
-            const stat = await fsp.lstat(P.fsPath(dir));
-            const id = P.identity(stat);
-            if (!stat.isDirectory() || id !== P.identity(original) || seen.has(id)) throw fail('EACCES', 'Not a readable folder');
-            seen.add(id);
-            if (capped()) { out.capped = true; break; }
-            handle = await fsp.opendir(P.fsPath(dir), { encoding: 'buffer', bufferSize: 256 });
-            for (;;) {
-              if (capped()) { out.capped = true; break walk; }
-              const entry = await fsp.gate.run(() => handle.read());
-              if (!entry) break;
-              walked++;
-              if (dir === real) out.items++;
-              if (timedOut()) { out.capped = true; break walk; }
-              const full = posix.join(dir, P.fromBuffer(entry.name));
-              let child;
-              if (!live.mayRead(full)) { out.unreadable++; continue; }
-              try { child = await fsp.lstat(P.fsPath(full)); } catch (error) {
-                out.unreadable++;
-                if (error.code === 'ETIMEDOUT') { out.capped = true; break walk; }
-                continue;
-              }
-              if (child.isDirectory()) { out.folders++; stack.push({ dir: full, original: child }); }
-              else { out.files++; if (child.isFile()) out.bytes += child.size; }
-            }
-          } catch (error) {
-            if (dir === real && !out.items) throw error;
-            out.unreadable++;
-            if (error.code === 'ETIMEDOUT') { out.capped = true; break; }
-          } finally {
-            if (handle) await fsp.gate.run(() => handle.close()).catch(() => {});
-          }
-        }
-        return out;
-      });
-      folderRead = result.catch(() => {});
-      return result;
-    },
+    /** Folder contents and apparent bytes, with the remaining host cache lifetime. */
+    async folderInfo(value, options = {}) { return folderSizes.info(value, options); },
+    controlFolderInfo(owner, id, priority) { return folderSizes.control(owner, id, priority); },
 
     /**
      * Space on a song: its title, artist, album and length, read by ffprobe
@@ -949,6 +913,7 @@ function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => n
       const parent = await P.resolveInto(fsp, live, parentValue);
       const to = posix.join(parent, P.newName(nameValue));
       await fsp.mkdir(P.fsPath(to));
+      folderSizes.invalidate(to);
       const stat = await fsp.lstat(P.fsPath(to));
       journal.record(owner, { items: [{ kind: 'mkdir', to, id: P.identity(stat) }] });
       return P.toIpc(to);
@@ -961,6 +926,7 @@ function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => n
       const to = posix.join(parent, P.newName(nameValue));
       const handle = await fsp.open(P.fsPath(to), fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o644);
       await handle.close();
+      folderSizes.invalidate(to);
       journal.record(owner, { items: [{ kind: 'copy', to, id: P.identity(await fsp.lstat(P.fsPath(to))) }] });
       return P.toIpc(to);
     },
@@ -978,6 +944,7 @@ function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => n
       if (there && (P.identity(there) !== P.identity(stat) || !caseOnly)) throw fail('EEXIST', 'Something of that name is there');
       if (there) await fsp.rename(P.fsPath(target), P.fsPath(to));
       else await P.renameNoReplace(fsp, target, to, { folder: stat.isDirectory() });
+      folderSizes.invalidate(target); folderSizes.invalidate(to);
       journal.record(owner, { items: [{ kind: 'rename', from: target, to, id: P.identity(stat) }] });
       return P.toIpc(to);
     },
@@ -991,6 +958,7 @@ function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => n
         try {
           const { target, stat } = await changeable(value);
           const moved = await trash.trash(target, stat);
+          folderSizes.invalidate(target);
           done.push({ kind: 'trash', ...moved });
           results.push({ path: P.toIpc(target), ok: true });
         } catch (error) {
@@ -1036,6 +1004,7 @@ function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => n
           // the drive mustn't lead the folders made again somewhere else.
           if (from.top !== null && !P.isInside(original, await P.realOf(fsp, from.top))) throw fail('EACCES', 'Atmos Files doesn’t change things there');
           const { id } = await trash.restore(dir, name, original);
+          folderSizes.invalidate(original); folderSizes.invalidate(dir);
           done.push({ kind: 'restore', to: original, id });
           results.push({ ok: true, path: P.toIpc(original) });
         } catch (error) {
@@ -1067,6 +1036,7 @@ function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => n
           if (!found || !known.some(({ dir: trashDir }) => trashDir === dir)) throw fail('ENOENT', 'Not in the Trash');
           const expectId = typeof item.id === 'string' ? item.id : null;
           await trash.erase(dir, name, { expectId });
+          folderSizes.invalidate(dir);
           results.push({ ok: true });
         } catch (error) {
           results.push({ ok: false, code: error.code || 'EFAIL' });
@@ -1102,7 +1072,7 @@ function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => n
     async clean(owner, where, id) {
       await refresh();
       const { drive, mounts, dirs } = driveAt(where);
-      if (id === 'downloads') return clean.clearDownloads(drive, mounts);
+      if (id === 'downloads') { folderSizes.invalidate(); try { return await clean.clearDownloads(drive, mounts); } finally { folderSizes.invalidate(); } }
       if (id !== 'trash') throw fail('EINVAL', 'Not something to clear');
       const listed = await trash.list(dirs);
       if (!listed.length) return { failed: 0 };
@@ -1223,6 +1193,11 @@ function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => n
     async paste(owner, id, answers, onProgress) {
       const { results, journal: entry } = await transfers.run(owner, id, answers, onProgress);
       if (entry) journal.record(owner, entry);
+      if (results.length > 32) folderSizes.invalidate();
+      else for (const { from, to } of results) {
+        if (typeof from === 'string') folderSizes.invalidate(from);
+        if (typeof to === 'string') folderSizes.invalidate(to);
+      }
       return results.map(({ from, to, ok, code, partial }) => ({ from: P.toIpc(from), to: P.toIpc(to), ok, code: code || null, partial: !!partial }));
     },
     cancel: owner => transfers.cancel(owner),
@@ -1389,7 +1364,9 @@ function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => n
       const entry = journal.take(owner);
       if (!entry) return { nothing: true, undone: 0, failed: [] };
       await refresh();
+      folderSizes.invalidate();
       const { undone, failed } = await undoEntry(entry, undoOps);
+      folderSizes.invalidate();
       return { undone, failed: failed.map(({ path: where, code }) => ({ path: P.toIpc(where), code })) };
     },
     canUndo: owner => !!journal.peek(owner),
@@ -1412,7 +1389,11 @@ function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => n
       if (!mine) watches.set(owner.key, mine = new Map());
       mine.get(tab)?.close();
       if (!mine.has(tab) && mine.size >= MAX_WATCHES) throw fail('ELIMIT', 'Too many tabs');
-      mine.set(tab, watcher.watch(real, change => onChange(change.all ? change : { names: change.names.map(P.toIpc) })));
+      mine.set(tab, watcher.watch(real, change => {
+        if (change.all || change.names.length > 32) folderSizes.invalidate(real);
+        else for (const name of change.names) folderSizes.invalidate(posix.join(real, name));
+        onChange(change.all ? change : { names: change.names.map(P.toIpc) });
+      }));
     },
     unwatch(owner, tab) {
       watchAsks.delete(`${owner.key}\0${tab}`);
@@ -1471,6 +1452,7 @@ function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => n
       return policy.guarded();
     },
     closeOwner(owner) {
+      folderSizes.closeOwner(owner);
       for (const handle of watches.get(owner.key)?.values() || []) handle.close();
       watches.delete(owner.key);
       for (const key of [...watchAsks.keys()]) if (key.startsWith(`${owner.key}\0`)) watchAsks.delete(key);

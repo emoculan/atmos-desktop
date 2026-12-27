@@ -939,29 +939,40 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
   }
 
   // ── Folder sizes ───────────────────────────────────────────────────────────
-  // One walk at a time; onscreen folders and the selection have priority over rows that scrolled away.
+  // Share the host scheduler across windows. The focused selection goes ahead of other work.
   // A large selection is measured in batches while it is still wanted, with time between batches.
   const MAX_SELECTED_FOLDERS = 64;
   let sizeRange = null, sizeRangeAutomatic = false, sizeTimer = 0, sizeFrame = 0;
   const sizeChanges = new Map();
-  const folderSizes = createFolderSizes({ read: path => api.folderInfo(path), changed: folderSizeChanged, idle: scheduleFolderSizes });
-  function folderSpec(tab, item, asked) {
+  const folderSizes = createFolderSizes({
+    read: (path, id, priority) => api.folderInfo(path, id, priority),
+    control: (id, priority) => api.controlFolderInfo(id, priority),
+    changed: folderSizeChanged,
+    idle: () => scheduleFolderSizes(12),
+  });
+  function folderSpec(tab, item, asked, priority = 0) {
     const request = tab.request;
-    return { tab, item, asked, path: pathOf(tab, item), valid: () => tabs.includes(tab) && !tab.loading && tab.request === request && tab.visible[indexOfKey(tab, M.itemKey(item))] === item };
+    return { tab, item, asked, priority, path: pathOf(tab, item), valid: () => tabs.includes(tab) && !tab.loading && tab.request === request && tab.visible[indexOfKey(tab, M.itemKey(item))] === item };
   }
-  function folderSizeChanged({ tab }, measured) {
-    sizeChanges.set(tab, measured || sizeChanges.get(tab));
+  function folderSizeChanged({ tab, item }, measured) {
+    const changes = sizeChanges.get(tab) || { measured: false, selected: false };
+    changes.measured ||= measured;
+    changes.selected ||= tab.selected.has(M.itemKey(item));
+    sizeChanges.set(tab, changes);
     if (sizeFrame) return;
     sizeFrame = requestAnimationFrame(() => {
       sizeFrame = 0;
-      for (const [tab, measured] of sizeChanges) {
+      for (const [tab, { measured, selected }] of sizeChanges) {
         if (!tabs.includes(tab)) continue;
         const sort = tab.location.kind === 'search' ? tab.searchSort : prefs.sort;
         if (measured && sort.key === 'size') {
           tab.sizeSortLater = true;
           if (finishFolderSizeSort(tab)) continue;
         }
-        if (tab === active) { view.setState({}); drawCount(true); }
+        if (tab === active) {
+          view.setState({});
+          if (selected) drawCount(true);
+        }
       }
       sizeChanges.clear();
     });
@@ -976,11 +987,21 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     // The size sort may change the visible items even at the same scroll offset. Ask for that range
     // too, but with the original request's time so it cannot expire its own freshly made sizes.
     const asked = sizeRangeAutomatic && sizeRange?.tab === active ? sizeRange.asked : Date.now();
+    const scrolled = !sizeRangeAutomatic && sizeRange?.tab === active &&
+      (first !== sizeRange.first || last !== sizeRange.last);
     sizeRangeAutomatic = false;
     sizeRange = { tab: active, asked, first, last };
-    scheduleFolderSizes();
+    if (scrolled) {
+      // Drop offscreen work immediately. Wait for the scroll to settle before reading new rows.
+      folderSizes.retain(({ tab, item }) => {
+        const key = M.itemKey(item);
+        const index = indexOfKey(tab, key);
+        return tab === active && (tab.selected.has(key) || (index >= first && index <= last));
+      });
+    }
+    scheduleFolderSizes(scrolled ? 60 : 12);
   }
-  function scheduleFolderSizes() {
+  function scheduleFolderSizes(delay = 12) {
     clearTimeout(sizeTimer);
     const tab = active;
     if (!tab || tab.loading || tab.error || !itemsHere(tab)) {
@@ -992,7 +1013,9 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
       const jobs = [], added = new Set();
       const add = (item, asked) => {
         if (!folderSizes.needs(item, asked) || added.has(item)) return;
-        jobs.push(folderSpec(tab, item, asked));
+        const key = M.itemKey(item);
+        const priority = tab.selected.has(key) ? (key === tab.focus ? 2 : 1) : 0;
+        jobs.push(folderSpec(tab, item, asked, priority));
         added.add(item);
       };
       const choiceAsked = tab.sizeSelectionAsked ?? null;
@@ -1004,14 +1027,15 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
         else if (!tab.indexTotalsPending && (M.folderSizeMissing(item) || item.folderMeasuredAt !== undefined)) add(item, sizeRange.asked);
       }
       let remaining = MAX_SELECTED_FOLDERS;
-      for (const item of selectedEntries(tab)) {
+      for (const key of tab.selected) {
         if (!remaining) break;
-        if (!folderSizes.needs(item, choiceAsked) || added.has(item)) continue;
+        const item = tab.visible[indexOfKey(tab, key)];
+        if (!item || added.has(item) || !folderSizes.needs(item, choiceAsked)) continue;
         add(item, choiceAsked);
         remaining--;
       }
       folderSizes.want(jobs);
-    }, 60);
+    }, delay);
   }
 
   // ── Thumbnails ────────────────────────────────────────────────────────────
@@ -1077,7 +1101,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     sizeRangeAutomatic = sizesOnly;
     if (!sizesOnly) {
       sizeRange = null;
-      folderSizes.want([]);
+      folderSizes.retain(job => job.tab === tab);
       scheduleFolderSizes();
     }
     view.resendRange();
@@ -1228,7 +1252,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     tab.sizeSelectionAsked = Date.now();
     tab.focus = focus;
     tab.anchor = anchor;
-    if (tab === active) { view.setState({ selected: keys, focus }); scheduleFolderSizes(); drawCount(); }
+    if (tab === active) { view.setState({ selected: keys, focus }); scheduleFolderSizes(0); drawCount(); }
   }
   function revealKey(tab, key) { if (tab === active) view.reveal(indexOfKey(tab, key)); }
   // A slow second click (18 Dec, as Windows): a click on the name of the one item already chosen, not

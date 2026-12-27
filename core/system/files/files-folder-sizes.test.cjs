@@ -68,3 +68,95 @@ test('only a fresh request renews old measurements or failures, and a redraw can
   assert.equal(reads, 3);
   assert.equal(drained, 3, 'after each bounded batch another requested batch may be scheduled');
 });
+
+test('foreground requests jump a full background queue, late cancelled answers are ignored', async () => {
+  const { createFolderSizes } = await import('./folder-sizes.js');
+  const reads = [], controls = [], replies = new Map();
+  const meter = createFolderSizes({
+    read: (path, id, priority) => {
+      reads.push({ path, id, priority });
+      return new Promise(resolve => replies.set(id, resolve));
+    },
+    control: (id, priority) => controls.push([id, priority]),
+    changed: () => {},
+  });
+  const rows = Array.from({ length: 10 }, (_, i) => ({
+    item: { kind: 'folder', name: String(i) }, valid: () => true, path: '/' + i, priority: 1
+  }));
+  meter.want(rows);
+  await flush();
+  assert.equal(reads.length, 5);
+  const selected = { ...rows[9], priority: 2 };
+  meter.want([selected, ...rows.slice(0,9)]);
+  await flush();
+  assert.equal(reads.length, 6);
+  assert.equal(reads[5].path, '/9');
+  assert.equal(reads[5].priority, 2);
+  meter.want([{ ...rows[0], priority: 2 }]);
+  await flush();
+  assert.ok(controls.some(([id,p]) => id === reads[0].id && p === 2));
+  assert.equal(controls.filter(([, p]) => p === -1).length, 5);
+  for (const resolve of replies.values()) resolve({ bytes: 9 });
+  await flush();
+  assert.equal(rows[0].item.folderInfo.bytes, 9);
+  for (const { item } of rows.slice(1)) {
+    assert.equal(item.folderInfo, undefined);
+    assert.equal(item.folderPending, false);
+  }
+});
+
+test('a cached reply keeps its original expiry, and stale bytes are approximate only during refresh', async () => {
+  const { createFolderSizes } = await import('./folder-sizes.js');
+  const { sizeLabel } = await import('./model.js');
+  const item = { kind: 'folder' };
+  const spec = { item, path: '/x', valid: () => true };
+  let clock = 1000, reads = 0;
+  const queue = createFolderSizes({
+    now: () => clock, changed: () => {},
+    read: async () => ++reads === 1 ? { bytes: 0, freshForMs: 200 } : { bytes: 4 },
+  });
+  await queue.info(spec);
+  assert.equal(queue.needs(item, 1199), false);
+  assert.equal(queue.needs(item, 1200), true);
+  clock = 1200;
+  queue.want([{ ...spec, asked: clock }]);
+  assert.equal(sizeLabel([item]), '≈ 0 B');
+  assert.equal(sizeLabel([item, { kind: 'file', size: 8 }]), '≈ 8 B');
+  await flush();
+  assert.equal(sizeLabel([item]), '4 B');
+  assert.equal(sizeLabel([item, { kind: 'file', size: 8 }]), '12 B');
+});
+
+test('a second focus change can take the last slot while the previous focus remains visible', async () => {
+  const { createFolderSizes } = await import('./folder-sizes.js');
+  const reads = [], cancelled = [];
+  const meter = createFolderSizes({
+    read: (path, id) => new Promise(resolve => reads.push({ path, id, resolve })),
+    control: (id, priority) => { if (priority === -1) cancelled.push(id); },
+    changed: () => {},
+  });
+  const rows = Array.from({ length: 9 }, (_, i) => ({
+    item: { kind: 'folder' }, path: '/' + i, valid: () => true,
+  }));
+  const focus = n => meter.want(rows.map((row, i) => ({ ...row, priority: i === n ? 2 : 0 })));
+  focus(-1);
+  focus(8);
+  focus(7);
+  assert.equal(reads.at(-1).path, '/7');
+  assert.equal(cancelled.length, 1);
+  const interrupted = reads.find(r => r.id === cancelled[0]);
+  // Start it again and simulate a delayed reply to its old id.
+  const index = +interrupted.path.slice(1);
+  focus(index);
+  const resumed = reads.at(-1);
+  assert.equal(resumed.path, interrupted.path);
+  assert.notEqual(resumed.id, interrupted.id);
+  interrupted.resolve({ bytes: 42 });
+  await flush();
+  assert.equal(rows[index].item.folderInfo, undefined);
+  assert.equal(rows[index].item.folderPending, true);
+  resumed.resolve({ bytes: 7 });
+  await flush();
+  assert.equal(rows[index].item.folderInfo.bytes, 7);
+  meter.want([]);
+});

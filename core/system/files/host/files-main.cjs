@@ -187,7 +187,20 @@ function createFilesMain({ electron, page: _page, roles: _roles, ROLE, appEnv, p
   });
   _filesHandle('files:thumbs-release', (owner, tab) => { const id = _filesTab(tab); if (id) _files().releaseThumbs(owner, id); return true; });
   // Space: a folder's size (walked, capped), a song's tags (ffprobe in the sandbox).
-  _filesHandle('files:folder-info', (_owner, where) => _files().folderInfo(where));
+  const checkFolderRequest = (id, priority, min) => {
+    if (!Number.isSafeInteger(id) || id < 1 || !Number.isInteger(priority) || priority < min || priority > 2) {
+      throw Object.assign(new Error('bad folder request'), { code: 'EINVAL' });
+    }
+  };
+  _filesHandle('files:folder-info', (owner, where, id, priority = 0) => {
+    if (id === undefined) return _files().folderInfo(where, { owner });
+    checkFolderRequest(id, priority, 0);
+    return _files().folderInfo(where, { owner, id, priority });
+  });
+  _filesHandle('files:folder-info-control', (owner, id, priority) => {
+    checkFolderRequest(id, priority, -1);
+    return _files().controlFolderInfo(owner, id, priority);
+  });
   // Search by name under a folder (files-search.cjs): its results said in batches, then its end; cancelled by the window, a new search in the tab, or the window going.
   _filesHandle('files:search-start', (owner, tab, ask) => {
     const id = _filesTab(tab);
