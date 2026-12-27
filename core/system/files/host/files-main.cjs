@@ -50,7 +50,7 @@ function createFilesMain({ electron, page: _page, roles: _roles, ROLE, appEnv, p
     if (!_filesHost) {
       const { spawn, execFile } = require('child_process');
       _filesHost = createFilesHost({
-        fs, spawn, execFile, removableMounts: () => _removable().mountPoints(), removableOffers: () => _removable().offers(), entryFor: id => appCatalog().entryFor(id), execFor: id => appCatalog().execFor(id),
+        fs, spawn, execFile, fastFolders: process.platform === 'linux', removableMounts: () => _removable().mountPoints(), removableOffers: () => _removable().offers(), entryFor: id => appCatalog().entryFor(id), execFor: id => appCatalog().execFor(id),
         appEnv: appEnv(),
         procIo: pid => { try { return fs.readFileSync(`/proc/${Number(pid)}/io`, 'utf8'); } catch { return null; } },
         home: app.getPath('home'), user: require('os').userInfo().username, uid: process.getuid(),
@@ -120,6 +120,7 @@ function createFilesMain({ electron, page: _page, roles: _roles, ROLE, appEnv, p
     });
     return _removableMade;
   }
+  app.once('will-quit', () => { void _filesHost?.stopFolderWorkers(); });
   app.once('will-quit', () => _removableMade?.stop()); // findmnt ends with Atmos
   _filesHandle('files:eject', async (_owner, where) => {
     const asked = typeof where === 'string' ? where : null;

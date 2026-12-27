@@ -265,7 +265,7 @@ export function comparator({ key = 'name', descending = false, mixed = false } =
 /** Size uses a measured folder's bytes, or a total of indexed contents, when available.
  * Unknown values come after known ones regardless of direction. Folder links have their own link size. */
 const validSize = bytes => Number.isFinite(bytes) && bytes >= 0;
-const sizeKey = item => item.kind === 'folder' ? item.folderInfo?.bytes ?? item.folderEstimate ?? item.total : item.size;
+const sizeKey = item => item.kind === 'folder' ? item.folderInfo?.bytes ?? item.total ?? item.folderEstimate : item.size;
 /** A folder with neither an index size nor a completed measurement still needs a walk. */
 export const folderSizeMissing = item => item.kind === 'folder' && item.folderInfo === undefined && !validSize(item.total);
 function compareSize(a, b, descending) {
@@ -283,8 +283,8 @@ export function sizeLabel(items, { short = false } = {}) {
     if (item.kind === 'folder') {
       const info = item.folderInfo;
       if (validSize(info?.bytes)) { incomplete ||= !!(info.capped || info.unreadable); }
-      else if (validSize(item.folderEstimate)) refreshing = true;
       else if (validSize(item.total)) indexed = true;
+      else if (validSize(item.folderEstimate)) refreshing = true;
       else if (item.folderPending) { pending = true; continue; }
     }
     const size = sizeKey(item);

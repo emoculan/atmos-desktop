@@ -18,6 +18,19 @@ view of them, so every other program keeps working.
   Package Installer) is offered to open them; Files never executes the
   AppImage itself.
 
+## Folder sizes
+
+Files measures visible folders in the background and gives priority to your
+selection. The Size column, preview and status bar use the same totals. These
+are logical file sizes. A partial result shows a lower bound (≥) when Files
+cannot read everything or reaches a scan limit.
+
+You can leave the search index off. On Linux, Files can reuse up to 512
+recent totals from a private cache in `$XDG_CACHE_HOME/atmos/folder-sizes-v1.json`
+(`~/.cache/atmos` by default). It stores hashed keys, byte counts and timestamps.
+Files uses these values for up to a day, marks them with ≈ and checks them
+again in the background. Removing the cache while Files is closed is safe.
+
 ## Where the code is
 
 | Path | What |
@@ -27,6 +40,7 @@ view of them, so every other program keeps working.
 | `core/system/files/host/` | The main process: everything that touches the disk |
 | `host/files-paths.cjs` | Where Files may read and write. Every path goes through it |
 | `host/files-host.cjs` | Listing, making, renaming, reading and saving |
+| `host/files-folder-info.cjs`, `files-folder-workers.cjs`, `files-size-hints.cjs` | Folder measurements, local worker threads and recent totals |
 | `host/files-transfer.cjs`, `files-trash.cjs`, `files-journal.cjs` | Copy and move, the Trash, undo |
 | `host/files-sandbox.cjs` | The sandbox for thumbnails, song tags and converting |
 | `host/files-index*.cjs` | The index, in a process of its own |

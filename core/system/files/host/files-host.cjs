@@ -98,7 +98,7 @@ const fail = (code, message) => Object.assign(new Error(message), { code });
  * thumbnails, dataHome, configHome }): `fs` Node's fs (its promises used
  * for everything but watching); paths as plain strings (UTF-8).
  */
-function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => new Set(), removableOffers = () => [], appEnv = null, entryFor = () => null, execFor = () => null, findTerminal = () => findSystemBin('konsole') || findSystemBin('alacritty'), procIo, readMountinfo = null, home, user, uid, userData, thumbnails, dataHome, configHome, cacheHome = null, sandbox = null, forkSearch = null, now = () => new Date() }) {
+function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => new Set(), removableOffers = () => [], appEnv = null, entryFor = () => null, execFor = () => null, findTerminal = () => findSystemBin('konsole') || findSystemBin('alacritty'), procIo, readMountinfo = null, home, user, uid, userData, thumbnails, dataHome, configHome, cacheHome = null, fastFolders = false, sandbox = null, forkSearch = null, now = () => new Date() }) {
   // Every call through a gate: a hung mount holds two of the main process's threads at most (files-gate.cjs).
   const fsp = gateFs(fs.promises);
   let folderSizes;
@@ -266,6 +266,7 @@ function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => n
     }
     return {
       name: P.toIpc(name), id: P.identity(stat), kind, target, size,
+      ...(kind === 'folder' && folderSizes.listed(full, stat)),
       mtime: stat.mtimeMs, exec: kind === 'file' && (stat.mode & 0o111) !== 0, hidden: name.startsWith('.'),
     };
   }
@@ -319,10 +320,25 @@ function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => n
     if (text == null) throw fail('EIO', 'Cannot read mounts');
     setFolderMounts(places.parseMountinfo(text));
   }
+  const heavy = () => transfers.busy() || toolRuns.size > 0;
+  // Reuse the normal tab change channel. Only the affected row is listed
+  // again, even if the edited file is several directories beneath it.
+  const sizeListeners = new Set();
+  function onDirty(where) {
+    if (where === ATMOS_CACHE || policy.guarded().includes(where)) return;
+    folderSizes.invalidate(where);
+    for (const listener of sizeListeners) listener.changed(where);
+  }
+  const workers = fastFolders ? require('./files-folder-workers.cjs').createFolderWorkers({
+    mountFor: where => mountFor(where, folderMounts), mounts: () => folderMounts, heavy, onDirty,
+  }) : null;
+  const hints = fastFolders ? require('./files-size-hints.cjs').createSizeHints(
+    posix.join(cacheHome || posix.dirname(thumbnails), 'atmos'), { fs, gate: fsp.gate, now: () => Number(now()) }
+  ) : null;
   folderSizes = createFolderInfo({
     fs: fs.promises, gate: fsp.gate, policy: live, current: currentFolderMounts,
     mountOf: real => mountFor(real, folderMounts)?.mountPoint ?? null,
-    heavy: () => transfers.busy() || toolRuns.size > 0,
+    heavy, workers, hints,
     now: () => Number(now()),
   });
   async function withTool(owner, fn) {
@@ -833,6 +849,10 @@ function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => n
     /** Folder contents and apparent bytes, with the remaining host cache lifetime. */
     async folderInfo(value, options = {}) { return folderSizes.info(value, options); },
     controlFolderInfo(owner, id, priority) { return folderSizes.control(owner, id, priority); },
+    async stopFolderWorkers() {
+      folderSizes.stop();
+      await hints?.flush();
+    },
 
     /**
      * Space on a song: its title, artist, album and length, read by ffprobe
@@ -1389,11 +1409,31 @@ function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => n
       if (!mine) watches.set(owner.key, mine = new Map());
       mine.get(tab)?.close();
       if (!mine.has(tab) && mine.size >= MAX_WATCHES) throw fail('ELIMIT', 'Too many tabs');
-      mine.set(tab, watcher.watch(real, change => {
+      const handle = watcher.watch(real, change => {
         if (change.all || change.names.length > 32) folderSizes.invalidate(real);
         else for (const name of change.names) folderSizes.invalidate(posix.join(real, name));
         onChange(change.all ? change : { names: change.names.map(P.toIpc) });
-      }));
+      });
+      const changed = new Set();
+      let timer;
+      const listener = {
+        changed(where) {
+          if (where === real || !P.isInside(where, real)) return;
+          changed.add(where.slice(real === '/' ? 1 : real.length + 1).split('/')[0]);
+          timer ??= setTimeout(() => {
+            timer = null;
+            onChange({ names: [...changed].map(P.toIpc) });
+            changed.clear();
+          }, 180);
+        },
+        close() {
+          sizeListeners.delete(listener);
+          clearTimeout(timer);
+          handle.close();
+        },
+      };
+      if (workers) sizeListeners.add(listener);
+      mine.set(tab, listener);
     },
     unwatch(owner, tab) {
       watchAsks.delete(`${owner.key}\0${tab}`);

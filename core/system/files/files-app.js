@@ -945,6 +945,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
   let sizeRange = null, sizeRangeAutomatic = false, sizeTimer = 0, sizeFrame = 0;
   const sizeChanges = new Map();
   const folderSizes = createFolderSizes({
+    maxRequests: 24,
     read: (path, id, priority) => api.folderInfo(path, id, priority),
     control: (id, priority) => api.controlFolderInfo(id, priority),
     changed: folderSizeChanged,
@@ -999,7 +1000,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
         return tab === active && (tab.selected.has(key) || (index >= first && index <= last));
       });
     }
-    scheduleFolderSizes(scrolled ? 60 : 12);
+    scheduleFolderSizes(scrolled ? 60 : 0);
   }
   function scheduleFolderSizes(delay = 12) {
     clearTimeout(sizeTimer);

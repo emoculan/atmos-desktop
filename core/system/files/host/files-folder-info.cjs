@@ -1,7 +1,7 @@
 'use strict';
 /**
- * Bounded folder measurements shared by the Files windows. A walk does one disk
- * operation at a time, streams one directory at a time, and yields to other
+ * Bounded folder measurements shared by the Files windows. Each lane streams
+ * one directory at a time per walk, and yields to other
  * walks and foreground work. Only complete, checked subtrees are reusable.
  */
 const path = require('path').posix;
@@ -17,7 +17,7 @@ const CACHE_MS = 15000;
 const CACHE_LIMIT = 512;
 const REQUEST_LIMIT = 128;
 const HANDLE_LIMIT = 8;
-const WALK_LIMIT = 32;
+const WALK_LIMIT = 64;
 const fail = (code, message) => Object.assign(new Error(message), { code });
 const empty = () => ({ items: 0, files: 0, folders: 0, bytes: 0, capped: false, unreadable: 0 });
 const complete = info => !info.capped && !info.unreadable;
@@ -30,14 +30,14 @@ const addCounts = (into, child) => {
   into.unreadable += child.unreadable;
 };
 
-function createFolderInfo({ fs, gate, policy, current, mountOf, heavy = () => false, now = Date.now }) {
+function createFolderInfo({ fs, gate, policy, current, mountOf, heavy = () => false, now = Date.now, workers, measured, hints }) {
   const cache = new Map();
   const requests = new Map(); // owner key -> id -> request
   const jobs = new Set();
   const byPath = new Map();
   const pendingCloses = [];
   let count = 0, tick = 0, handles = 0;
-  let active = false, scheduled = false, diskBusy = false, stalled = false;
+  let active = false, scheduled = false, diskBusy = false, stalled = false, stopped = false;
 
   // A gate timeout does not end a kernel operation. Keep this lane reserved
   // until the actual operation settles, so a second background walk cannot
@@ -69,8 +69,9 @@ function createFolderInfo({ fs, gate, policy, current, mountOf, heavy = () => fa
     if (heavy()) return null;
     const found = cache.get(where);
     if (!found) return null;
+    if (found.stamp !== stamp) { cache.delete(where); return null; }
+    if (found.expires <= now()) return null;
     cache.delete(where);
-    if (found.expires <= now() || found.stamp !== stamp) return null;
     cache.set(where, found);
     return found;
   }
@@ -94,6 +95,11 @@ function createFolderInfo({ fs, gate, policy, current, mountOf, heavy = () => fa
   }
   function unread(job, node) { job.out.unreadable++; node.info.unreadable++; }
 
+  function rank(job) {
+    let value = 0;
+    for (const request of job.waiters) value = Math.max(value, request.priority);
+    return value;
+  }
   async function initialize(job) {
     await current(fsp);
     if (!job.waiters.size) return;
@@ -105,7 +111,15 @@ function createFolderInfo({ fs, gate, policy, current, mountOf, heavy = () => fa
     job.mount = mountOf(real);
     const hit = cached(real, job.root.stamp);
     if (hit && await verified(job.root) && !job.changed && hit.expires > now()) { job.answer = answered(hit.info, hit.expires); return; }
-    job.work.push({ node: job.root, end: false });
+    if (job.changed || !job.waiters.size) return;
+    job.remote = workers?.run(real, rank(job));
+    if (!job.remote) { job.work.push({ node: job.root, end: false }); return; }
+    // Resolve on the scheduler's next turn. Other requests can be admitted
+    // while this tree is being measured, without occupying a gate slot.
+    job.remote.promise.then(result => {
+      if (result) job.returned = result;
+      else job.work.push({ node: job.root, end: false });
+    }, error => { job.error = error; }).finally(() => { job.remote = null; kick(); });
   }
   async function closeDir(job) {
     const handle = job.handle;
@@ -223,6 +237,7 @@ function createFolderInfo({ fs, gate, policy, current, mountOf, heavy = () => fa
     }
     const { job } = request;
     job.waiters.delete(request);
+    job.remote?.control(job.waiters.size ? rank(job) : -1);
     // Unstarted requests can be dropped even if a different disk operation is stuck.
     if (!job.waiters.size && !job.handle) forget(job);
     if (error) request.reject(error);
@@ -231,11 +246,16 @@ function createFolderInfo({ fs, gate, policy, current, mountOf, heavy = () => fa
   async function finish(job, error = null) {
     await closeDir(job);
     forget(job);
+    job.remote?.control(-1);
     if (!job.waiters.size) return;
     // A known change can reduce the total, so even a lower bound would be misleading.
     if (job.changed && !error) error = fail('ECHANGED', 'Folder changed during measurement');
-    if (!error && !job.answer && !heavy()) {
-      for (const [where, record] of job.candidates) if (record.expires > now()) remember(cache, where, record);
+    if (!error && job.candidates.size && !heavy()) {
+      measured?.(job.root.where, job.candidates);
+      for (const [where, record] of job.candidates) {
+        if (record.expires > now()) remember(cache, where, record);
+        if (where === job.root.where || path.dirname(where) === job.root.where) hints?.put(where, record.stamp, record.info.bytes);
+      }
     }
     const info = error ? null : job.answer ?? answered(job.out, complete(job.out) ? job.root.expires : undefined);
     for (const request of [...job.waiters]) dropRequest(request, info, error);
@@ -246,12 +266,25 @@ function createFolderInfo({ fs, gate, policy, current, mountOf, heavy = () => fa
     const busy = heavy();
     try {
       if (!job.waiters.size) { await finish(job); return; }
+      // During a transfer, drain the throttled local workers before
+      // admitting new work on the shared foreground gate.
+      if (busy && workers?.running && !job.returned && !job.error && !job.changed) return;
       if (!job.root) await initialize(job);
+      if (job.remote) return;
+      if (job.error || job.changed) return await finish(job, job.error);
+      if (job.returned) {
+        if (!await verified(job.root)) job.changed = true;
+        job.answer = job.returned.info;
+        if (job.returned.records) job.candidates = job.returned.records;
+        return await finish(job);
+      }
       const deadline = Math.min(expires, start + (busy ? 4 : SLICE_MS));
-      const limit = Math.min(MAX_ENTRIES, job.walked + (busy ? 16 : SLICE_ENTRIES));
+      // Give later small rows a first turn before extending a large walk.
+      const budget = busy ? 16 : measured ? (job.walked ? 160 : 16) : SLICE_ENTRIES;
+      const limit = Math.min(MAX_ENTRIES, job.walked + budget);
       let units = 0;
       while (job.waiters.size && !job.changed && !job.answer && !job.out.capped && job.walked < limit &&
-        (job.handle || job.work.length) && units++ < (busy ? 16 : SLICE_ENTRIES) &&
+        (job.handle || job.work.length) && units++ < budget &&
         performance.now() < deadline) {
         if (job.handle) await readEntries(job, deadline, Math.min(TURN_ENTRIES, limit - job.walked), expires);
         else {
@@ -268,13 +301,12 @@ function createFolderInfo({ fs, gate, policy, current, mountOf, heavy = () => fa
   }
 
   function priority(job) {
-    let rank = 0;
-    for (const request of job.waiters) rank = Math.max(rank, request.priority);
-    return rank + (tick - job.last) / 4;
+    return rank(job) + (tick - job.last) / 4;
   }
   function next() {
     let best = null;
     for (const job of jobs) {
+      if (job.remote) continue;
       if (!job.waiters.size) return job;
       if (handles >= HANDLE_LIMIT && !job.handle) continue;
       if (!best || priority(job) > priority(best)) best = job;
@@ -282,7 +314,7 @@ function createFolderInfo({ fs, gate, policy, current, mountOf, heavy = () => fa
     return best;
   }
   function kick(delay = 0) {
-    if (active || scheduled || diskBusy || (!jobs.size && !pendingCloses.length)) return;
+    if (active || scheduled || diskBusy || (!pendingCloses.length && !next())) return;
     scheduled = true;
     const run = async () => {
       scheduled = false;
@@ -305,7 +337,7 @@ function createFolderInfo({ fs, gate, policy, current, mountOf, heavy = () => fa
         active = false;
         // Yield for listings, and more often while copying/converting or after
         // a slow disk operation. Time between slices isn't a walk's budget.
-        kick(heavy() ? 35 : elapsed > 25 || gate.waiting ? 12 : 0);
+        kick(heavy() ? (measured ? 70 : 35) : elapsed > 25 || gate.waiting ? 12 : 0);
       }
     };
     if (delay) setTimeout(run, delay);
@@ -314,7 +346,18 @@ function createFolderInfo({ fs, gate, policy, current, mountOf, heavy = () => fa
   function ownerRequest(owner, id) { return requests.get(owner?.key)?.get(id); }
 
   return {
+    // A listing already did lstat. Serve matching memory results up front,
+    // and label older values as estimates until a fresh walk finishes.
+    listed(where, stat) {
+      if ((!cache.has(where) && !hints?.size) || !policy.mayRead(where) || heavy()) return;
+      const stamp = signature(stat, mountOf(where));
+      const hit = cached(where, stamp);
+      if (hit) return { folderInfo: answered(hit.info, hit.expires), folderExpiresAt: hit.expires, folderMeasuredAt: now() };
+      const old = cache.get(where)?.info.bytes ?? hints?.get(where, stamp);
+      if (old !== undefined) return { folderEstimate: old };
+    },
     info(value, { owner = null, id = null, priority = 0 } = {}) {
+      if (stopped) throw fail('ECANCELED', 'Folder service stopped');
       const asked = P.pathFromIpc(value);
       if (stalled) throw fail('ETIMEDOUT', 'Folder disk is busy');
       if (!Number.isInteger(priority) || priority < 0 || priority > 2 ||
@@ -323,6 +366,7 @@ function createFolderInfo({ fs, gate, policy, current, mountOf, heavy = () => fa
       if (old) {
         if (old.job.asked !== asked) throw fail('EINVAL', 'Folder size request is already used');
         old.priority = priority;
+        old.job.remote?.control(rank(old.job));
         return old.promise;
       }
       if (count >= REQUEST_LIMIT) throw fail('EBUSY', 'Too many folder size requests');
@@ -342,6 +386,7 @@ function createFolderInfo({ fs, gate, policy, current, mountOf, heavy = () => fa
       }
       job.waiters.add(request);
       count++;
+      job.remote?.control(rank(job));
       kick();
       return promise;
     },
@@ -350,16 +395,27 @@ function createFolderInfo({ fs, gate, policy, current, mountOf, heavy = () => fa
       const request = ownerRequest(owner, id);
       if (!request) return false;
       if (priority === -1) dropRequest(request, null);
-      else request.priority = priority;
+      else { request.priority = priority; request.job.remote?.control(rank(request.job)); }
       kick();
       return true;
     },
+    stop() {
+      stopped = true;
+      for (const job of jobs) for (const request of [...job.waiters]) dropRequest(request, null);
+      workers?.close();
+      kick();
+    },
     closeOwner(owner) {
+      void hints?.flush();
       for (const job of jobs) for (const request of [...job.waiters]) if (request.owner === owner.key) dropRequest(request, null);
       kick();
     },
     invalidate(where = null) {
-      for (const key of cache.keys()) if (where === null || related(where, key)) cache.delete(key);
+      workers?.invalidate(where);
+      for (const [key, record] of cache) if (where === null || related(where, key)) {
+        hints?.forget(key, record.stamp);
+        cache.delete(key);
+      }
       for (const job of jobs) if (job.root && (where === null || related(where, job.root.where))) job.changed = true;
     },
   };

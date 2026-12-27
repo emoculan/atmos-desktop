@@ -1,12 +1,12 @@
-/** The host interleaves work in small slices, with one disk operation in flight.
+/** The host interleaves work in small slices with bounded disk concurrency.
  * Send a bounded set of requests and reserve a place for the current selection.
  * The request id belongs to this window, never to a path or a recycled row.
  */
 const FRESH_MS = 15000;
-const MAX_REQUESTS = 6;
+
 let nextId = 0;
 
-export function createFolderSizes({ read, control, changed, idle = () => {}, now = Date.now }) {
+export function createFolderSizes({ read, control, changed, maxRequests = 6, idle = () => {}, now = Date.now }) {
   const running = new Map();
   let waiting = new Map();
 
@@ -75,8 +75,8 @@ export function createFolderSizes({ read, control, changed, idle = () => {}, now
     while (waiting.size) {
       const job = waiting.values().next().value;
       if (!control && running.size) break;
-      if (running.size >= MAX_REQUESTS - 1 && job.priority < 2) break;
-      if (running.size === MAX_REQUESTS) {
+      if (running.size >= maxRequests - 1 && job.priority < 2) break;
+      if (running.size === maxRequests) {
         // Focus changed twice before any reply. Requeue the newest low-priority request
         // with a new identity, so its old reply cannot overwrite the new measurement.
         let back;
