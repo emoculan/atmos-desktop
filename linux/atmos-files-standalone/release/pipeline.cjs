@@ -226,7 +226,7 @@ function signPackage() {
 function validateTag(actual, source) {
   if (actual) assert.equal(actual, sha(source), 'Existing release tag points at a different commit');
 }
-function checkTag(tag, source, create) {
+async function checkTag(tag, source, create) {
   const ref = 'refs/tags/' + tag;
   const remote = 'https://github.com/' + repo + '.git';
   const lookup = () => git('ls-remote', '--refs', remote, ref).split('\t')[0];
@@ -234,16 +234,60 @@ function checkTag(tag, source, create) {
   validateTag(current, source);
   if (create && !current) {
     gh('api', '--method', 'POST', 'repos/' + repo + '/git/refs', '-f', 'ref=' + ref, '-f', 'sha=' + source);
-    assert.equal(lookup(), source, 'Tag not pinned to signed source');
+    await waitForRead(lookup, value => { validateTag(value, source); return value === source; });
   }
 }
 function missingAssets(draft, names, source) {
-  assert.ok(draft.draft && draft.author.login === 'github-actions[bot]' && draft.target_commitish === source,
+  assert.ok(draft?.draft && draft.author?.login === 'github-actions[bot]' && draft.target_commitish === source,
     'Inspect unexpected draft or tag ownership');
   assert.ok(draft.assets.every(a => names.includes(a.name) && a.state === 'uploaded'), 'Inspect unexpected draft assets');
   return names.filter(name => !draft.assets.some(a => a.name === name));
 }
-function publish() {
+// Listing releases immediately after a write can return stale data.
+// Bind every write to the ID returned by the initial POST or a reviewed
+// existing draft. Only reads may be retried.
+async function waitForRead(read, ready, sleep = ms => new Promise(resolve => setTimeout(resolve, ms))) {
+  for (const delay of [0, 1000, 2000, 4000, 8000, 16000]) {
+    if (delay) await sleep(delay);
+    let result;
+    try {
+      result = read();
+    } catch (error) {
+      if (delay === 16000) throw error;
+      continue;
+    }
+    if (ready(result)) return result;
+  }
+  throw Error('GitHub did not confirm the release state before timeout');
+}
+async function transferDraft({ tag, source, names, existing, create, upload, get, sleep }) {
+  const draft = existing || create();
+  const id = draft.id;
+  assert.ok(Number.isSafeInteger(id) && id > 0);
+  assert.equal(draft.tag_name, tag);
+  for (const name of missingAssets(draft, names, source)) {
+    const asset = await upload(id, name);
+    assert.equal(asset.name, name);
+    assert.equal(asset.state, 'uploaded');
+  }
+  return waitForRead(() => get(id), result => {
+    assert.equal(result.id, id);
+    assert.equal(result.tag_name, tag);
+    return missingAssets(result, names, source).length === 0;
+  }, sleep);
+}
+async function uploadAsset(id, name) {
+  const file = path.join('dist', name);
+  const response = await fetch('https://uploads.github.com/repos/' + repo + '/releases/' + id +
+    '/assets?name=' + encodeURIComponent(name), {
+    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(300000),
+    headers: { Authorization: 'Bearer ' + env.GH_TOKEN, 'Content-Type': 'application/octet-stream' },
+    body: fs.readFileSync(file),
+  });
+  if (response.status !== 201) throw Error('Uploading ' + name + ' failed with HTTP ' + response.status);
+  return response.json();
+}
+async function publish() {
   gate(env.SOURCE_SHA);
   const version = env.UPSTREAM_VERSION;
   const name = imageName(version);
@@ -255,20 +299,17 @@ function publish() {
     'The signed index is for the fork update channel. [Installation and verification](https://github.com/' +
       repo + '/blob/' + source + '/docs/ATMOS_FILES_RELEASE.md).',
   ].join('\n\n');
-  checkTag(tag, source, false);
-  const findDraft = () => api('/releases?per_page=100').find(r => r.tag_name === tag);
-  const existing = findDraft();
-  if (!existing) {
-    gh('release', 'create', tag, '--repo', repo, '--draft', '--target', source,
-      '--title', 'Atmos Files ' + version + '+files.1', '--notes', notes);
-  }
-  // Retain any assets from an interrupted attempt. Only upload missing
-  // names, then verify the complete remote set against this tested build.
-  const missing = missingAssets(existing || findDraft(), [name, 'index.json'], source);
-  if (missing.length) gh('release', 'upload', tag, '--repo', repo, ...missing.map(f => 'dist/' + f));
+  await checkTag(tag, source, false);
+  const draft = await transferDraft({
+    tag, source, names: [name, 'index.json'],
+    existing: api('/releases?per_page=100').find(r => r.tag_name === tag),
+    create: () => JSON.parse(gh('api', '--method', 'POST', 'repos/' + repo + '/releases',
+      '-f', 'tag_name=' + tag, '-f', 'target_commitish=' + source, '-F', 'draft=true',
+      '-f', 'name=Atmos Files ' + version + '+files.1', '-f', 'body=' + notes)),
+    upload: uploadAsset,
+    get: id => api('/releases/' + id),
+  });
   const check = fs.mkdtempSync(path.join(env.RUNNER_TEMP, 'check-'));
-  const draft = findDraft();
-  assert.deepEqual(missingAssets(draft, [name, 'index.json'], source), []);
   for (const asset of draft.assets) {
     const fd = fs.openSync(path.join(check, asset.name), 'wx');
     try {
@@ -286,16 +327,20 @@ function publish() {
   assert.equal(run('sha256sum', path.join(check, name)).split(' ')[0], index.digest);
   assert.equal(fs.statSync(path.join(check, name)).size, index.size);
   gate(source);
-  checkTag(tag, source, true);
-  gh('release', 'edit', tag, '--repo', repo, '--draft=false', '--latest');
-  assert.equal(api('/releases/latest').tag_name, tag);
+  await checkTag(tag, source, true);
+  const published = JSON.parse(gh('api', '--method', 'PATCH', 'repos/' + repo + '/releases/' + draft.id,
+    '-F', 'draft=false', '-f', 'make_latest=true', '-f', 'body=' + notes));
+  assert.equal(published.id, draft.id);
+  assert.equal(published.draft, false);
+  assert.equal(published.tag_name, tag);
+  await waitForRead(() => api('/releases/latest'), release => release.id === draft.id && release.tag_name === tag);
   console.log('Published ' + tag + ' from ' + source);
 }
 
-module.exports = { shouldPublish, dependencies, candidate, paused, sign, imageName, verified, validateTag, missingAssets };
+module.exports = { shouldPublish, dependencies, candidate, paused, sign, imageName, verified, validateTag, missingAssets, transferDraft };
 if (require.main === module) {
   assert.equal(env.GITHUB_REPOSITORY, repo);
   assert.equal(env.GITHUB_REF, 'refs/heads/' + branch);
   const action = { plan, reproduce, integrate, prepare, signPackage, publish, report }[process.argv[2]];
-  action();
+  Promise.resolve().then(action).catch(error => { console.error(error.message); process.exitCode = 1; });
 }

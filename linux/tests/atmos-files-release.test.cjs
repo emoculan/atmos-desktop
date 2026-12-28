@@ -110,3 +110,53 @@ test('never retarget an existing tag and resume only matching bot drafts', () =>
   assert.throws(() => missingAssets({ ...draft, draft: false }, names, target), /ownership/);
   assert.throws(() => missingAssets(draft, ['image'], target), /assets/);
 });
+
+test('use the create response ID through stale reads without repeating writes', async () => {
+  const { transferDraft } = require('../atmos-files-standalone/release/pipeline.cjs');
+  const source = 'e'.repeat(40);
+  const tag = 'files-v2.0.26';
+  const draft = { id: 123, draft: true, tag_name: tag, target_commitish: source,
+    author: { login: 'github-actions[bot]' }, assets: [] };
+  let creates = 0, reads = 0;
+  const uploads = [];
+  const names = ['image', 'index.json'];
+  const result = await transferDraft({
+    tag, source, names, sleep: async () => {},
+    create() { creates++; return draft; },
+    upload(id, name) {
+      assert.equal(id, draft.id);
+      const asset = { name, state: 'uploaded' };
+      uploads.push(asset);
+      return asset;
+    },
+    get(id) {
+      assert.equal(id, draft.id);
+      if (++reads === 1) throw Error('transient read failure');
+      if (reads === 2) return draft;
+      return { ...draft, assets: uploads };
+    },
+  });
+  assert.equal(creates, 1);
+  assert.equal(reads, 3);
+  assert.deepEqual(result.assets.map(a => a.name), names);
+});
+test('resume a partial bot draft only by ID, rejecting replacement and stale reads', async () => {
+  const { transferDraft } = require('../atmos-files-standalone/release/pipeline.cjs');
+  const names = ['image', 'index.json'];
+  const source = 'e'.repeat(40);
+  const tag = 'files-v2.0.26';
+  const assets = names.map(name => ({ name, state: 'uploaded' }));
+  const existing = { id: 123, draft: true, tag_name: tag, target_commitish: source,
+    author: { login: 'github-actions[bot]' }, assets: [assets[0]] };
+  const ops = { tag, source, names, existing, sleep: async () => {},
+    create: () => assert.fail('recreated draft'),
+    upload(id, name) { assert.equal(id, 123); assert.equal(name, 'index.json'); return assets[1]; },
+    get: () => ({ ...existing, assets }),
+  };
+  assert.equal((await transferDraft(ops)).id, 123);
+  await assert.rejects(transferDraft({ ...ops, get: () => ({ ...existing, id: 456 }) }), /456/);
+  await assert.rejects(transferDraft({ ...ops, get: () => existing }), /timeout/);
+  let attempts = 0;
+  await assert.rejects(transferDraft({ ...ops, upload() { attempts++; throw Error('ambiguous upload'); } }), /ambiguous/);
+  assert.equal(attempts, 1);
+});
