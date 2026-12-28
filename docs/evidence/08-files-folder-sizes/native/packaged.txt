@@ -1,0 +1,29 @@
+✔ worker sizes cover hidden files, non-UTF8, symlinks and subtrees without building the file index (209.640262ms)
+✔ a large sibling cannot evict a requested total, and a deep write still invalidates it (57.527001ms)
+✔ a local worker finishes past 20,000 entries and reuses the complete total on return (213.297988ms)
+✔ opening a measured folder keeps both immediate totals across deep subtree churn (39.430265ms)
+✔ requested rows expire without extending their lifetime on listing or promotion (5.177774ms)
+(node:3408249) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file://./core/system/files/model.js is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to ./package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ after restart a deep edit can only see an approximate old total before verification (52.873284ms)
+✔ hints are bounded, expire and cannot follow a symlink or reuse a different identity (6.215847ms)
+✔ a worker respects nested mounts, and incomplete measurements never become hints (28.484603ms)
+✔ remote and busy destinations stay on the gated path, and a cancelled local call releases its slot (23.341813ms)
+✔ a short row beyond the first five requests can finish before any long sibling (3.163057ms)
+✔ cancelled requests still awaiting the worker cannot fill an unbounded channel (27.281156ms)
+✔ indexed totals supersede a persisted estimate and a live measurement supersedes both (0.269993ms)
+✔ a failed hint write leaves no partial file and preserves the last complete snapshot (2.270615ms)
+✔ shutdown cancels outstanding work without starting another scan (1.575151ms)
+✔ reading and writing hints share one gate slot even during a slow load (0.636497ms)
+✔ two flushes separated by a change while loading never overlap (0.717423ms)
+✔ an in-place external edit refreshes only its visible ancestor (283.901153ms)
+ℹ tests 17
+ℹ suites 0
+ℹ pass 17
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1055.734676

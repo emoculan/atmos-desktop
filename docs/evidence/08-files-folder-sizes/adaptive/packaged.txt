@@ -1,0 +1,29 @@
+✔ worker sizes cover hidden files, non-UTF8, symlinks and subtrees without building the file index (31.687324ms)
+✔ a large sibling cannot evict a requested total, and a deep write still invalidates it (22.785391ms)
+✔ a local worker finishes past 20,000 entries and reuses the complete total on return (127.937392ms)
+✔ opening a measured folder keeps both immediate totals across deep subtree churn (24.523085ms)
+✔ requested rows expire without extending their lifetime on listing or promotion (3.117758ms)
+(node:3543545) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file://./core/system/files/model.js is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to ./package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ after restart a deep edit can only see an approximate old total before verification (36.245857ms)
+✔ hints are bounded, expire and cannot follow a symlink or reuse a different identity (2.340422ms)
+✔ a worker respects nested mounts, and incomplete measurements never become hints (13.567758ms)
+✔ remote and busy JS walks stay gated, a packaged local walk can start throttled (15.572695ms)
+✔ a short row beyond the first five requests can finish before any long sibling (2.861787ms)
+✔ cancelled requests still awaiting the worker cannot fill an unbounded channel (17.177972ms)
+✔ indexed totals supersede a persisted estimate and a live measurement supersedes both (0.198729ms)
+✔ a failed hint write leaves no partial file and preserves the last complete snapshot (1.82755ms)
+✔ shutdown cancels outstanding work without starting another scan (0.969469ms)
+✔ reading and writing hints share one gate slot even during a slow load (0.712351ms)
+✔ two flushes separated by a change while loading never overlap (0.833567ms)
+✔ an in-place external edit refreshes only its visible ancestor (199.732028ms)
+ℹ tests 17
+ℹ suites 0
+ℹ pass 17
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 564.120824

@@ -48,7 +48,7 @@ function createFilesMain({ electron, page: _page, roles: _roles, ROLE, appEnv, p
     if (!_filesHost) {
       const { spawn, execFile } = require('child_process');
       _filesHost = createFilesHost({
-        fs, spawn, execFile, removableMounts: () => _removable().mountPoints(), removableOffers: () => _removable().offers(), entryFor: id => appCatalog().entryFor(id), execFor: id => appCatalog().execFor(id),
+        fs, spawn, execFile, fastFolders: process.platform === 'linux', removableMounts: () => _removable().mountPoints(), removableOffers: () => _removable().offers(), entryFor: id => appCatalog().entryFor(id), execFor: id => appCatalog().execFor(id),
         appEnv: appEnv(),
         procIo: pid => { try { return fs.readFileSync(`/proc/${Number(pid)}/io`, 'utf8'); } catch { return null; } },
         home: app.getPath('home'), user: require('os').userInfo().username, uid: process.getuid(),
@@ -117,6 +117,7 @@ function createFilesMain({ electron, page: _page, roles: _roles, ROLE, appEnv, p
     });
     return _removableMade;
   }
+  app.once('will-quit', () => { void _filesHost?.stopFolderWorkers(); });
   app.once('will-quit', () => _removableMade?.stop()); // findmnt ends with Atmos
   _filesHandle('files:eject', async (_owner, where) => {
     const asked = typeof where === 'string' ? where : null;
@@ -192,7 +193,22 @@ function createFilesMain({ electron, page: _page, roles: _roles, ROLE, appEnv, p
   });
   _filesHandle('files:thumbs-release', (owner, tab) => { const id = _filesTab(tab); if (id) _files().releaseThumbs(owner, id); return true; });
   // Space: a folder's size (walked, capped), a song's tags (ffprobe in the sandbox).
-  _filesHandle('files:folder-info', (_owner, where) => _files().folderInfo(where));
+  const checkFolderRequest = (id, priority, min) => {
+    if (!Number.isSafeInteger(id) || id < 1 || !Number.isInteger(priority) || priority < min || priority > 2) {
+      throw Object.assign(new Error('bad folder request'), { code: 'EINVAL' });
+    }
+  };
+  _filesHandle('files:folder-info', (owner, where, id, priority = 0) => {
+    if (id === undefined) return _files().folderInfo(where, { owner });
+    checkFolderRequest(id, priority, 0);
+    return _files().folderInfo(where, {
+      owner, id, priority, onProgress: bytes => owner.send('files:folder-progress', id, bytes),
+    });
+  });
+  _filesHandle('files:folder-info-control', (owner, id, priority) => {
+    checkFolderRequest(id, priority, -1);
+    return _files().controlFolderInfo(owner, id, priority);
+  });
   // Search by name under a folder (files-search.cjs): its results said in batches, then its end; cancelled by the window, a new search in the tab, or the window going.
   _filesHandle('files:search-start', (owner, tab, ask) => {
     const id = _filesTab(tab);

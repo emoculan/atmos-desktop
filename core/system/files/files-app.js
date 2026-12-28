@@ -35,6 +35,7 @@ import { t, tc, errorText as localizedError, typeLabel as localizedTypeLabel, fo
 import { UI, placeIcon, kindIcon } from './icons.js';
 import { createView, ROW_SIZES } from './view.js';
 import { createPreview } from './preview.js';
+import { createFolderSizes } from './folder-sizes.js';
 import { openMenuAt, openMenu, closeOpenMenu } from '../../js/core/context-menu.js';
 import { createSong } from './song.js';
 import { convertKind } from './convert.js';
@@ -175,7 +176,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
       if (key === 'folder') return;
       setSort(key === prefs.sort.key ? { key, descending: !prefs.sort.descending } : { key, descending: false });
     },
-    onRange: (first, last) => wantThumbs(first, last),
+    onRange: (first, last, lastVisible) => { wantThumbs(first, last); wantFolderRange(first, lastVisible); },
     ...(pick ? {} : { onSongPlay: index => { const item = active.visible[index]; if (item && itemsHere(active)) void playSong(active, item); } }),
     onSongSeek: seconds => song.seek(seconds),
     onDragStart: (index, event) => dragStart(index, event),
@@ -186,7 +187,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     // Box selection: what was chosen when it began kept, and the rows it touches put with it (model.js boxSelection).
     onBoxStart: event => { boxing = { tab: active, base: new Set(active.selected), mode: M.boxMode({ ctrl: event.ctrlKey, shift: event.shiftKey }) }; },
     onBox: (rows, ends) => boxSelect(rows, ends),
-    onBoxEnd: () => { boxing = null; },
+    onBoxEnd: () => { const tab = boxing?.tab; boxing = null; finishFolderSizeSort(tab); },
   });
 
   // ── Places ────────────────────────────────────────────────────────────────
@@ -423,7 +424,8 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     button?.classList.toggle('active', on);
     button?.setAttribute('aria-pressed', String(on));
     if (keep && !!prefs.preview?.on !== on) { prefs.preview = { ...(prefs.preview || {}), on }; api.setPrefs({ preview: { on } }).catch(() => {}); }
-    if (on) schedulePreview(0);
+    if (on) { schedulePreview(0); if (active) active.sizeSelectionAsked = Date.now(); }
+    scheduleFolderSizes();
   }
   /** The drive `tab` is at the top of (the sidebar's row for it), or null: the panel shows its clean-up. */
   const driveHere = tab => (tab?.location.kind === 'folder' && [...sidebar.querySelectorAll('.files-drive .files-place')].map(button => button._place)
@@ -446,20 +448,23 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
       return { key: `none:${tab?.id}:${title}`, kind: 'none', title, icon: tab ? tabIcon(tab.location) : '' };
     }
     if (items.length > 1) {
-      const bytes = items.reduce((sum, item) => sum + (M.isFolder(item) ? 0 : item.size || 0), 0);
-      return { key: `many:${items.map(M.itemKey).join('\0')}`, kind: 'many', title: `${countLabel(items.length)}`, sub: '', icon: UI.copy, count: items.length, bytes, convert: convertOf(tab, items) };
+      const size = M.sizeLabel(items);
+      return { key: `many:${tab.id}:${tab.request}:${items.map(M.itemKey).join('\0')}:${size}`, kind: 'many', title: `${countLabel(items.length)}`, sub: '', icon: UI.copy, count: items.length, size, convert: convertOf(tab, items) };
     }
     const item = items[0];
-    const kind = M.isFolder(item) ? 'folder' : M.openRoute(item) === 'viewer' && M.extensionOf(item.name) !== 'svg' ? (M.kindOf(item) === 'video' ? 'video' : 'image')
+    const kind = item.kind === 'folder' ? 'folder' : M.isFolder(item) ? 'info' : M.openRoute(item) === 'viewer' && M.extensionOf(item.name) !== 'svg' ? (M.kindOf(item) === 'video' ? 'video' : 'image')
       : M.openRoute(item) === 'audio' ? 'audio' : lookable(item) ? 'text' : 'info';
     const thumb = tab.thumbs.get(M.itemKey(item));
+    const folderRows = kind === 'folder' ? M.folderRows(item) : [];
+    const path = pathOf(tab, item);
+    const base = `${tab.id}:${M.keyOf(path)}`;
     return {
-      key: `${kind}:${M.itemKey(item)}:${item.mtime ?? ''}:${item.size ?? ''}`, base: `${tab.id}:${M.itemKey(item)}`, kind, name: item.name, path: pathOf(tab, item),
-      sub: [typeLabel(item), M.isFolder(item) ? null : M.formatSize(item.size), formatDateLabel(M.formatDate(item.mtime))].filter(Boolean).join(' · '),
+      key: `${kind}:${base}:${item.mtime ?? ''}:${item.size ?? ''}:${kind === 'folder' ? JSON.stringify(folderRows) : ''}`, base, kind, name: item.name, path,
+      sub: [typeLabel(item), item.kind === 'folder' ? null : M.formatSize(item.size), formatDateLabel(M.formatDate(item.mtime))].filter(Boolean).join(' · '),
       icon: kindIcon(M.kindOf(item)), thumb: thumb || null,
       convert: convertOf(tab, items),
       program: !!item.exec, // a script is shown as text; one that isn't text, its details
-      rows: kind === 'image' || kind === 'video' ? [] : propertyRows(tab, item).filter(([label]) => label !== 'Name'),
+      rows: kind === 'image' || kind === 'video' ? [] : [...folderRows, ...propertyRows(tab, item).filter(([label]) => label !== 'Name')],
     };
   }
   // Asked as the choice changes, a moment after (arrowing down a list shows the one you stop on).
@@ -535,6 +540,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
   function activate(tab) {
     if (active && active !== tab) active.scroll = view.scrollState();
     active = tab;
+    tab.sizeSelectionAsked = Date.now();
     if (!tab.loading && !tab.error) remember(tab);
     endBar();
     drawSearchBar();
@@ -637,6 +643,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     stopSearch(tab);
     const request = ++requestCount;
     tab.request = request;
+    tab.indexTotalsPending = null;
     requests.set(request, tab);
     tab.loading = true;
     tab.error = null;
@@ -726,17 +733,22 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
   }
   /** The index's sizes for the folders in a tab's folder (everything indexed under each), into its entries. */
   async function folderTotals(tab, request) {
-    let list;
-    try { list = await api.indexFolderTotals(tab.location.path); } catch { return; }
-    if (tab.request !== request || !list.length) return;
+    const turn = {};
+    tab.indexTotalsPending = turn;
+    const entries = tab.entries;
+    let list = [];
+    try { list = await api.indexFolderTotals(tab.location.path); } catch { /* use the folder walk */ }
+    if (!indexOn || !tabs.includes(tab) || tab.request !== request || tab.indexTotalsPending !== turn) return;
+    tab.indexTotalsPending = null;
     const byKey = new Map(list.map(item => [M.keyOf(item.name), item.total]));
     let changed = false;
-    for (const entry of tab.entries) {
-      if (!M.isFolder(entry)) continue;
+    for (const entry of entries) {
+      if (entry.kind !== 'folder') continue;
       const total = byKey.get(M.keyOf(entry.name));
       if (total !== undefined && entry.total !== total) { entry.total = total; changed = true; }
     }
     if (changed) update(tab);
+    else if (tab === active) scheduleFolderSizes();
   }
 
   // ── Search (0e) ───────────────────────────────────────────────────────────
@@ -892,8 +904,9 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     if (!tab || tab.location.kind !== 'folder' || tab.loading) return;
     if (change.all || !Array.isArray(change.names)) { void load(tab, { keep: true }); return; }
     const where = tab.location.path;
+    const request = tab.request;
     api.infos(where, change.names).then(found => {
-      if (tab.location.kind !== 'folder' || !M.samePath(tab.location.path, where) || tab.loading) return;
+      if (tab.request !== request || tab.location.kind !== 'folder' || !M.samePath(tab.location.path, where) || tab.loading) return;
       // (Those shown first, in their order: sorting what's all but sorted takes a fraction of the time.)
       const byKey = new Map();
       for (const list of [tab.visible, tab.entries]) for (const entry of list) byKey.set(M.keyOf(entry.name), entry);
@@ -912,12 +925,114 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
   });
 
   /** `listOnly`: the same place, only what's in it changed (its path, the tabs and the sidebar stay as they're drawn). */
-  function update(tab, { resetScroll = false, listOnly = false } = {}) {
+  function update(tab, { resetScroll = false, listOnly = false, sizesOnly = false } = {}) {
     const searching = tab.location.kind === 'search';
     tab.visible = M.visibleEntries(tab.entries, { hidden: prefs.hidden, filter: searching ? '' : tab.filter, sort: searching ? { ...tab.searchSort, mixed: true } : prefs.sort });
     // Choosing: folders always (to go into), files only as the filter shows them, none when a folder is asked for.
     if (pickRequest) tab.visible = tab.visible.filter(item => M.isFolder(item) || (!pickRequest.directory && pickShowsName(item.name)));
-    if (tab === active) render({ resetScroll, listOnly });
+    if (tab === active) render({ resetScroll, listOnly, sizesOnly });
+  }
+
+  // ── Folder sizes ───────────────────────────────────────────────────────────
+  // Share the host scheduler across windows. The focused selection goes ahead of other work.
+  // A large selection is measured in batches while it is still wanted, with time between batches.
+  const MAX_SELECTED_FOLDERS = 64;
+  let sizeRange = null, sizeRangeAutomatic = false, sizeTimer = 0, sizeFrame = 0;
+  const sizeChanges = new Map();
+  const folderSizes = createFolderSizes({
+    maxRequests: 24,
+    read: (path, id, priority) => api.folderInfo(path, id, priority),
+    control: (id, priority) => api.controlFolderInfo(id, priority),
+    changed: folderSizeChanged,
+    idle: () => scheduleFolderSizes(12),
+  });
+  api.onFolderProgress?.(folderSizes.progress);
+  function folderSpec(tab, item, asked, priority = 0) {
+    const request = tab.request;
+    return { tab, item, asked, priority, path: pathOf(tab, item), valid: () => tabs.includes(tab) && !tab.loading && tab.request === request && tab.visible[indexOfKey(tab, M.itemKey(item))] === item };
+  }
+  function folderSizeChanged({ tab, item }, measured) {
+    const changes = sizeChanges.get(tab) || { measured: false, selected: false };
+    changes.measured ||= measured;
+    changes.selected ||= tab.selected.has(M.itemKey(item));
+    sizeChanges.set(tab, changes);
+    if (sizeFrame) return;
+    sizeFrame = requestAnimationFrame(() => {
+      sizeFrame = 0;
+      for (const [tab, { measured, selected }] of sizeChanges) {
+        if (!tabs.includes(tab)) continue;
+        const sort = tab.location.kind === 'search' ? tab.searchSort : prefs.sort;
+        if (measured && sort.key === 'size') {
+          tab.sizeSortLater = true;
+          if (finishFolderSizeSort(tab)) continue;
+        }
+        if (tab === active) {
+          view.setState({});
+          if (selected) drawCount(true);
+        }
+      }
+      sizeChanges.clear();
+    });
+  }
+  function finishFolderSizeSort(tab) {
+    if (!tab?.sizeSortLater || (tab === active && (boxing || renaming))) return false;
+    tab.sizeSortLater = false;
+    update(tab, { listOnly: true, sizesOnly: true });
+    return true;
+  }
+  function wantFolderRange(first, last) {
+    // The size sort may change the visible items even at the same scroll offset. Ask for that range
+    // too, but with the original request's time so it cannot expire its own freshly made sizes.
+    const asked = sizeRangeAutomatic && sizeRange?.tab === active ? sizeRange.asked : Date.now();
+    const scrolled = !sizeRangeAutomatic && sizeRange?.tab === active &&
+      (first !== sizeRange.first || last !== sizeRange.last);
+    sizeRangeAutomatic = false;
+    sizeRange = { tab: active, asked, first, last };
+    if (scrolled) {
+      // Drop offscreen work immediately. Wait for the scroll to settle before reading new rows.
+      folderSizes.retain(({ tab, item }) => {
+        const key = M.itemKey(item);
+        const index = indexOfKey(tab, key);
+        return tab === active && (tab.selected.has(key) || (index >= first && index <= last));
+      });
+    }
+    scheduleFolderSizes(scrolled ? 60 : 0);
+  }
+  function scheduleFolderSizes(delay = 12) {
+    clearTimeout(sizeTimer);
+    const tab = active;
+    if (!tab || tab.loading || tab.error || !itemsHere(tab)) {
+      folderSizes.want([]);
+      return;
+    }
+    sizeTimer = setTimeout(() => {
+      if (active !== tab || tab.loading) return;
+      const jobs = [], added = new Set();
+      const add = (item, asked) => {
+        if (!folderSizes.needs(item, asked) || added.has(item)) return;
+        const key = M.itemKey(item);
+        const priority = tab.selected.has(key) ? (key === tab.focus ? 2 : 1) : 0;
+        jobs.push(folderSpec(tab, item, asked, priority));
+        added.add(item);
+      };
+      const choiceAsked = tab.sizeSelectionAsked ?? null;
+      // The current selection can get real measurements even while an index query is in progress.
+      const focused = tab.visible[indexOfKey(tab, tab.focus)];
+      if (focused && tab.selected.has(tab.focus)) add(focused, choiceAsked);
+      if (sizeRange?.tab === tab) for (const item of tab.visible.slice(sizeRange.first, sizeRange.last + 1)) {
+        if (tab.selected.has(M.itemKey(item))) add(item, Math.max(choiceAsked ?? 0, sizeRange.asked));
+        else if (!tab.indexTotalsPending && (M.folderSizeMissing(item) || item.folderMeasuredAt !== undefined)) add(item, sizeRange.asked);
+      }
+      let remaining = MAX_SELECTED_FOLDERS;
+      for (const key of tab.selected) {
+        if (!remaining) break;
+        const item = tab.visible[indexOfKey(tab, key)];
+        if (!item || added.has(item) || !folderSizes.needs(item, choiceAsked)) continue;
+        add(item, choiceAsked);
+        remaining--;
+      }
+      folderSizes.want(jobs);
+    }, delay);
   }
 
   // ── Thumbnails ────────────────────────────────────────────────────────────
@@ -966,13 +1081,13 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
   });
 
   // ── Drawing ───────────────────────────────────────────────────────────────
-  function render({ resetScroll = false, listOnly = false } = {}) {
+  function render({ resetScroll = false, listOnly = false, sizesOnly = false } = {}) {
     const tab = active;
     if (!tab) return;
     const searching = tab.location.kind === 'search';
     view.setSort(searching ? tab.searchSort : prefs.sort);
     view.setFolders(searching);
-    view.setItems(tab.visible, { keepScroll: !resetScroll });
+    view.setItems(tab.visible, { keepScroll: !resetScroll, keepSizeAnchor: sizesOnly });
     view.setState({ selected: tab.selected, focus: tab.focus, cut: cutKeys(tab) });
     view.setThumbs(tab.thumbs, tab.programs);
     let message = null;
@@ -980,7 +1095,14 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     else if (!tab.visible.length && !tab.loading) message = searching ? t('Nothing found') : tab.filter ? t('Nothing here matches') : tab.location.kind === 'trash' ? t('The Trash is empty') : t('This folder is empty');
     else if (!tab.visible.length) message = searching ? t('Searching…') : t('Loading…');
     view.setMessage(message);
-    drawCount();
+    sizeRangeAutomatic = sizesOnly;
+    if (!sizesOnly) {
+      sizeRange = null;
+      folderSizes.retain(job => job.tab === tab);
+      scheduleFolderSizes();
+    }
+    view.resendRange();
+    drawCount(sizesOnly);
     drawSong();
     if (listOnly) return;
     root.dataset.place = tab.location.kind;
@@ -1045,17 +1167,19 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
   }
   // (Said again only when it's different: the same words set again are drawn again.)
   const sayCount = text => { if (countEl.textContent !== text) countEl.textContent = text; };
-  function drawCount() {
+  function drawCount(sizeUpdate = false) {
     drawPick();
-    schedulePreview();
+    schedulePreview(sizeUpdate ? 0 : 90);
     const tab = active;
     const chosen = selectedEntries(tab);
+    const size = chosen.length ? M.sizeLabel(chosen) : null;
     let text = countLabel(tab.visible.length);
     if (tab.location.kind === 'search' && tab.location.fast) {
       const done = tab.loading ? null : tab.lastFast;
       const count = countLabel(tab.visible.length, 'result', 'results');
       const parts = [tab.loading ? t('Searching…') : chosen.length ? t('{selected} of {total} selected', { selected: chosen.length.toLocaleString(), total: count }) : count];
       if (done && done.matched > done.items.length + (done.dropped || 0)) parts.push(t('the best {shown} of {total}', { shown: tab.visible.length.toLocaleString(), total: `${done.matched.toLocaleString()}${done.capped ? '+' : ''}` }));
+      if (size) parts.push(size);
       const note = done && M.indexListNote({ shown: done.items.length, dropped: done.dropped });
       if (note) parts.push(t('{shown} shown of {total}', { shown: done.items.length.toLocaleString(), total: (done.items.length + (done.dropped || 0)).toLocaleString() }));
       if (done?.problems?.length) parts.push(t('not understood: {problems}', { problems: done.problems.join(' ') }));
@@ -1077,14 +1201,13 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
       // Quietly: this one walked the folders (the index is off, or not there yet).
       if (!indexOn) parts.push(t('walked (the file index is off)'));
       text = parts.join(' · ');
-      if (chosen.length) text = t('{selected} of {total} selected', { selected: chosen.length.toLocaleString(), total: text });
+      if (chosen.length) text = t('{selected} of {total} selected', { selected: chosen.length.toLocaleString(), total: text }) + ' · ' + size;
       sayCount(text);
       return;
     }
     if (tab.visible.length !== tab.entries.length && !tab.loading) text += ` (${t('{count} hidden', { count: (tab.entries.length - tab.visible.length).toLocaleString() })})`;
     if (chosen.length) {
-      const bytes = chosen.reduce((sum, item) => sum + (M.isFolder(item) ? 0 : item.size || 0), 0);
-      text = `${t('{selected} of {total} selected', { selected: chosen.length.toLocaleString(), total: countLabel(tab.visible.length) })}${bytes ? ` · ${M.formatSize(bytes)}` : ''}`;
+      text = `${t('{selected} of {total} selected', { selected: chosen.length.toLocaleString(), total: countLabel(tab.visible.length) })} · ${size}`;
     }
     sayCount(text);
   }
@@ -1112,9 +1235,10 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
   const indexOfKey = (tab, key) => orderOf(tab).at.get(key) ?? -1;
   function select(tab, keys, focus = tab.focus, anchor = focus) {
     tab.selected = keys;
+    tab.sizeSelectionAsked = Date.now();
     tab.focus = focus;
     tab.anchor = anchor;
-    if (tab === active) { view.setState({ selected: keys, focus }); drawCount(); }
+    if (tab === active) { view.setState({ selected: keys, focus }); scheduleFolderSizes(0); drawCount(); }
   }
   function revealKey(tab, key) { if (tab === active) view.reveal(indexOfKey(tab, key)); }
   // A slow second click (18 Dec, as Windows): a click on the name of the one item already chosen, not
@@ -1291,7 +1415,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
 
   function propertyRows(tab, item, type = null) {
     const rows = [['Name', M.displayOf(item.name)], ['Type', type ? `${typeLabel(item)} (${type})` : typeLabel(item)]];
-    if (!M.isFolder(item)) rows.push(['Size', t('{size} ({bytes} bytes)', { size: M.formatSize(item.size), bytes: (item.size || 0).toLocaleString() })]);
+    if (item.kind !== 'folder') rows.push(['Size', t('{size} ({bytes} bytes)', { size: M.formatSize(item.size), bytes: (item.size || 0).toLocaleString() })]);
     if (tab.location.kind === 'trash') {
       rows.push(['From', item.original ? t('From {path}', { path: M.displayOf(item.original) }) : t('No record')], ['Moved to the Trash', item.mtime ? new Date(item.mtime).toLocaleString() : t('Unknown')]);
     } else {
@@ -1486,12 +1610,11 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     if (lookable(item) && await lookInside(tab, item, { quiet: true, focus: false })) return;
     const rows = propertyRows(tab, item);
     let title = M.displayOf(item.name);
-    if (M.isFolder(item)) {
-      const info = await api.folderInfo(pathOf(tab, item)).catch(() => null);
-      if (info) {
-        rows.splice(1, 0, ['Contains', `${info.capped ? `${t('at least')} ` : ''}${countLabel(info.items)}${info.folders ? ` ${t('({count} inside, all told)', { count: countLabel(info.folders, 'folder', 'folders') })}` : ''}`],
-          ['Size', `${info.capped ? `${t('at least')} ` : ''}${M.formatSize(info.bytes)}`]);
-      }
+    if (item.kind === 'folder') {
+      const spec = folderSpec(tab, item);
+      await folderSizes.info(spec);
+      if (tab !== active || !spec.valid()) return;
+      rows.splice(1, 0, ...M.folderRows(item).filter(([, value]) => value !== null));
     } else if (M.openRoute(item) === 'audio') {
       const tags = await api.audioInfo(pathOf(tab, item)).catch(() => null);
       if (tags?.title) title = tags.title;
@@ -1593,6 +1716,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
       renaming = null;
       const value = field.value.replace(/[\r\n]+/g, ' ').trim();
       field.remove();
+      finishFolderSizeSort(tab);
       view.focus();
       if (!commit || !value || value === text || field.value === shown) return; // not typed in: not renamed
       try {
@@ -2541,6 +2665,17 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     const on = !!status?.on && !!status?.stats;
     if (on === indexOn) return;
     indexOn = on;
+    for (const tab of tabs) {
+      if (on) {
+        if (tab.location.kind === 'folder' && !tab.loading && !tab.error) void folderTotals(tab, tab.request);
+      } else {
+        tab.indexTotalsPending = null;
+        let changed = false;
+        for (const item of tab.entries) if (item.kind === 'folder' && item.total !== undefined) { delete item.total; changed = true; }
+        if (changed) update(tab, { listOnly: true });
+      }
+    }
+    scheduleFolderSizes();
     drawSearchBar(); drawSidebar();
   };
   // What it says last (its switch and options on the drive's page: driveSwitches).

@@ -30,7 +30,7 @@
  *   handlers.onZoom(step) Ctrl+wheel over the list (+1 bigger, -1 smaller);
  *   handlers.onColumnResize(key, px | null) a column's left edge dragged (null: double-clicked, back to its default)
  */
-import { displayOf, itemKey, kindOf, typeLabel, formatSize, formatDate, isFolder, highlightParts, rowsInBox, programTitle, clockOf } from './model.js';
+import { displayOf, itemKey, kindOf, typeLabel, sizeLabel, folderSizeMissing, formatDate, highlightParts, rowsInBox, programTitle, clockOf } from './model.js';
 import { kindIcon, UI } from './icons.js';
 import { t, typeLabel as localizedTypeLabel, formatDateLabel } from './i18n.js';
 
@@ -170,6 +170,12 @@ export function createView(host, handlers) {
     element.style.height = `${row}px`;
   }
 
+  // A measurement changes just its Size cell, keeping any name field or player in that same row.
+  function fillSize(element, item) {
+    const size = element.querySelector('.files-col-size');
+    size.textContent = sizeLabel([item], { short: true });
+    size.title = sizeLabel([item]);
+  }
   function fill(element, item, index) {
     const key = itemKey(item);
     element.dataset.index = String(index);
@@ -185,8 +191,16 @@ export function createView(host, handlers) {
     const thumb = thumbs.get(key) || null;
     const program = programs.get(key) || null;
     const day = new Date(now).toDateString(); // (its date says "Today")
-    if (element._item === item && element._thumb === thumb && element._program === program && element._total === item.total && element._day === day) return;
+    const changedSize = element._total !== item.total || element._folderInfo !== item.folderInfo ||
+      element._folderPending !== item.folderPending || element._folderLowerBound !== item.folderLowerBound;
     element._total = item.total;
+    element._folderInfo = item.folderInfo;
+    element._folderPending = item.folderPending;
+    element._folderLowerBound = item.folderLowerBound;
+    if (element._item === item && element._thumb === thumb && element._program === program && element._day === day) {
+      if (changedSize) fillSize(element, item);
+      return;
+    }
     element._day = day;
     element._thumb = thumb;
     element._program = program;
@@ -200,7 +214,7 @@ export function createView(host, handlers) {
     // Where a search result is, from where the search began ("·": there itself).
     if (item.rel !== undefined) element.querySelector('.files-col-folder').textContent = displayOf(item.rel) || '·';
     element.querySelector('.files-col-modified').textContent = formatDateLabel(formatDate(item.mtime, now));
-    element.querySelector('.files-col-size').textContent = isFolder(item) ? (item.total != null ? formatSize(item.total) : '') : formatSize(item.size);
+    fillSize(element, item);
     element.querySelector('.files-col-type').textContent = item.typeLabel ? t(item.typeLabel) : localizedTypeLabel(typeLabel(item));
     const name = element.querySelector('.files-name');
     // A fast search's result: where its words are, marked (text nodes and <mark>s: never markup from a name).
@@ -245,7 +259,8 @@ export function createView(host, handlers) {
     const from = Math.max(0, Math.floor((scroller.scrollTop - 4) / row) - OVERSCAN);
     const to = Math.min(total - 1, Math.ceil((scroller.scrollTop + scroller.clientHeight - 4) / row) + OVERSCAN);
     const firstShown = Math.max(0, Math.floor((scroller.scrollTop - 4) / row));
-    const lastShown = Math.min(total - 1, Math.ceil((scroller.scrollTop + scroller.clientHeight - 4) / row)); // (one row past the edge: ceil)
+    const lastShown = Math.min(total - 1, Math.ceil((scroller.scrollTop + scroller.clientHeight - 4) / row)); // thumbnails also want the next row
+    const lastVisible = Math.min(total - 1, Math.ceil((scroller.scrollTop + scroller.clientHeight - 4) / row) - 1);
     for (const [index, element] of drawn) {
       if (index < from || index > to) { element.remove(); drawn.delete(index); }
     }
@@ -263,8 +278,8 @@ export function createView(host, handlers) {
       if (song && itemKey(items[index]) === song.key && songEl.parentElement !== element) element.append(songEl);
     }
     // Which items are on screen (without the rows drawn past each edge): the thumbnails to make.
-    const shownRange = `${firstShown}:${lastShown}:${total}`;
-    if (shownRange !== range) { range = shownRange; handlers.onRange?.(firstShown, lastShown); }
+    const shownRange = `${firstShown}:${lastShown}:${lastVisible}:${total}`;
+    if (shownRange !== range) { range = shownRange; handlers.onRange?.(firstShown, lastShown, lastVisible); }
   }
   const schedule = () => { if (!frame) frame = requestAnimationFrame(draw); };
 
@@ -426,10 +441,37 @@ export function createView(host, handlers) {
   return {
     element: root,
     scroller,
-    setItems(next, { keepScroll = true } = {}) {
+    setItems(next, { keepScroll = true, keepSizeAnchor = false } = {}) {
+      let anchorTop = null;
+      if (keepSizeAnchor && items.length) {
+        const first = Math.max(0, Math.floor((scroller.scrollTop - 4) / row));
+        const rows = Math.max(1, Math.ceil(scroller.clientHeight / row));
+        const old = items.slice(first, first + rows + 1);
+        const focus = old.find(item => itemKey(item) === state.focus);
+        // An automatic size resort keeps the visible focus, or a measured row of the old viewport.
+        // Otherwise at the very top continue to show the top of the newly sorted list.
+        const anchor = focus || (first > 0 ? old.find(item => !folderSizeMissing(item)) || old[0] : null);
+        const at = anchor ? next.indexOf(anchor) : -1;
+        if (at >= 0) {
+          anchorTop = scroller.scrollTop + (at - first - old.indexOf(anchor)) * row;
+          // If there are already enough settled rows around it, keep all of them in view. This stops
+          // a stationary middle viewport from drawing in more unknown rows after every measurement.
+          if (!folderSizeMissing(anchor)) {
+            let from = at, to = at;
+            while (from > 0 && at - from < rows && !folderSizeMissing(next[from - 1])) from--;
+            while (to + 1 < next.length && to - at < rows && !folderSizeMissing(next[to + 1])) to++;
+            if (to - from + 1 >= rows) {
+              const topRow = Math.floor((anchorTop - 4) / row);
+              const keep = Math.max(from, at - rows + 1, Math.min(topRow, at, to - rows + 1));
+              anchorTop = 4 + keep * row;
+            }
+          }
+        }
+      }
       items = next; // a row whose item is the same one stays as it's drawn (fill)
       fitCanvas();
       if (!keepScroll) scroller.scrollTop = 0;
+      else if (anchorTop !== null) scroller.scrollTop = Math.max(0, anchorTop);
       schedule();
       box.refresh();
     },

@@ -7,6 +7,7 @@
  * and compare them as bytes, so a name that isn't UTF-8 still works.
  */
 
+import { t, tc } from './i18n.js';
 import { AUDIO_EXTENSIONS as AUDIO_LIST } from './audio-types.mjs';
 
 const encoder = new TextEncoder();
@@ -251,18 +252,72 @@ export function comparator({ key = 'name', descending = false, mixed = false } =
   const by = {
     name: byName,
     modified: (a, b) => (a.mtime ?? 0) - (b.mtime ?? 0),
-    size: (a, b) => sizeKey(a) - sizeKey(b),
+    size: (a, b) => compareSize(a, b, descending),
     type: (a, b) => collator.compare(typeLabel(a), typeLabel(b)),
     folder: (a, b) => collator.compare(displayOf(a.rel ?? ''), displayOf(b.rel ?? '')),
     relevance: (a, b) => ((a.rank ?? 2) - (b.rank ?? 2)) || (pathLength(a) - pathLength(b)),
   }[key] || byName;
-  const sign = descending ? -1 : 1;
+  const sign = descending && key !== 'size' ? -1 : 1;
   if (key === 'relevance') return (a, b) => sign * by(a, b) || byName(a, b) || (keyOf(a.path) < keyOf(b.path) ? -1 : 1);
   const grouped = !(mixed && key !== 'name' && key !== 'type');
   return (a, b) => (grouped ? isFolder(b) - isFolder(a) : 0) || sign * by(a, b) || byName(a, b) || (a.path !== undefined && keyOf(a.path) < keyOf(b.path) ? -1 : 0);
 }
-/** What Size sorts by: a file's size, a folder's total from the index (0 when unknown). */
-const sizeKey = item => (isFolder(item) ? item.total ?? 0 : item.size ?? 0);
+/** Size uses a measured folder's bytes, or a total of indexed contents, when available.
+ * Unknown values come after known ones regardless of direction. Folder links have their own link size. */
+const validSize = bytes => Number.isFinite(bytes) && bytes >= 0;
+const sizeKey = item => item.kind === 'folder' ? item.folderInfo?.bytes ?? item.total ?? item.folderEstimate : item.size;
+/** A folder with neither an index size nor a completed measurement still needs a walk. */
+export const folderSizeMissing = item => item.kind === 'folder' && item.folderInfo === undefined && !validSize(item.total);
+function compareSize(a, b, descending) {
+  const one = sizeKey(a), two = sizeKey(b);
+  if (!validSize(one)) return validSize(two) ? 1 : Number(folderSizeMissing(a)) - Number(folderSizeMissing(b));
+  if (!validSize(two)) return -1;
+  return descending ? two - one : one - two;
+}
+
+/** The same apparent byte sizes in the list and both selection summaries. An index can omit
+ * folders or be stale; a capped or unreadable walk only knows a lower bound. */
+export function sizeLabel(items, { short = false } = {}) {
+  let bytes = 0, known = 0, pending = false, refreshing = false, incomplete = false, indexed = false;
+  for (const item of items) {
+    if (item.kind === 'folder') {
+      const info = item.folderInfo;
+      if (validSize(info?.bytes)) { incomplete ||= !!(info.capped || info.unreadable); }
+      else if (validSize(item.total)) indexed = true;
+      else if (validSize(item.folderEstimate)) refreshing = true;
+      else if (item.folderPending) {
+        // Only a single row may show a running lower bound. Keep it out of
+        // sorting, selection sums and the completed measurement.
+        if (short && items.length === 1 && validSize(item.folderLowerBound)) return `≥ ${formatSize(item.folderLowerBound)}`;
+        pending = true;
+        continue;
+      }
+    }
+    const size = sizeKey(item);
+    if (validSize(size)) { bytes += size; known++; }
+    else incomplete = true;
+  }
+  if (pending) return short ? '…' : t('Calculating…');
+  if (!known) return short ? '—' : t('Size unavailable');
+  const size = formatSize(bytes);
+  if (incomplete && (indexed || refreshing)) return t('≈ {size} (incomplete)', { size });
+  if (incomplete) return short ? `≥ ${size}` : t('At least {size} (incomplete)', { size });
+  if (refreshing) return `≈ ${size}`;
+  if (indexed) return short ? `≈ ${size}` : t('{size} (indexed estimate)', { size });
+  return size;
+}
+
+/** A measured folder's contents, shared by its preview and quick look. */
+export function folderRows(item) {
+  const info = item.folderInfo;
+  const partial = info?.capped || info?.unreadable;
+  const prefix = partial ? `${t('at least')} ` : '';
+  return [
+    ['Contains', info ? `${prefix}${tc(info.items)}` : item.folderPending ? t('Counting…') : t('Unavailable')],
+    ['Folders inside', info?.folders ? `${prefix}${info.folders.toLocaleString()}` : null],
+    ['Size', sizeLabel([item])],
+  ];
+}
 
 // ── Search (0e) ─────────────────────────────────────────────────────────────
 /** The kinds a search can keep to, and how recent: [value, label] (value null: any). */
@@ -306,12 +361,12 @@ function factsComparator({ key = 'name', descending = false, mixed = false } = {
   const by = {
     name: byName,
     modified: (a, b) => (a.entry.mtime ?? 0) - (b.entry.mtime ?? 0),
-    size: (a, b) => sizeKey(a.entry) - sizeKey(b.entry),
+    size: (a, b) => compareSize(a.entry, b.entry, descending),
     type: (a, b) => collator.compare(a.type ??= typeLabel(a.entry), b.type ??= typeLabel(b.entry)),
     folder: (a, b) => collator.compare(a.rel ??= displayOf(a.entry.rel ?? ''), b.rel ??= displayOf(b.entry.rel ?? '')),
     relevance: (a, b) => ((a.entry.rank ?? 2) - (b.entry.rank ?? 2)) || (pathLength(a) - pathLength(b)),
   }[key] || byName;
-  const sign = descending ? -1 : 1;
+  const sign = descending && key !== 'size' ? -1 : 1;
   if (key === 'relevance') return (a, b) => sign * by(a, b) || byName(a, b) || (pathKey(a) < pathKey(b) ? -1 : 1);
   // Search results sorted by size or date: files and folders together (the biggest is the biggest); else folders first.
   const grouped = !(mixed && key !== 'name' && key !== 'type');

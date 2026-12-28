@@ -1,0 +1,5 @@
+candidate ok: 2.0.26
+Standalone 2.0.26 native build True
+PASS Turkish search, filter, Escape, terminal request in current folder
+PASS folder preview, selection total with conversion, two external images and viewer fallback
+Index off, isolated entry restored

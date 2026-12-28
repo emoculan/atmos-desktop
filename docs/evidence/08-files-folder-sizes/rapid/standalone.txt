@@ -1,0 +1,7 @@
+PASS  Local test packages removed after the paired runs.
+PASS  The installed standalone release is still 2.0.26.
+PASS  The set of Files sources, standalone entry point, preload and package manifest matches the backup.
+PASS  SHA-256 comparison matched all 69 backed-up files.
+PASS  The installed search preference is off. No search index database was created.
+PASS  All 14 benchmark profiles have indexing off, 70 verified phases and 14 complete validations of 14 folder totals each.
+PASS  All observed process I/O counters were available.

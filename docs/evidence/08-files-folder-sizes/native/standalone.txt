@@ -1,0 +1,7 @@
+candidate ok: 2.0.26
+PASS  Matched all 66 runtime sources against the candidate checkout.
+PASS  The installed standalone executable is unchanged. The test copy contains no timing driver.
+PASS  Indexing was off in all 150 paired phases and 18 early navigation samples.
+PASS  Each completed candidate phase ended with every visible folder measured. No row moved.
+PASS  Packaged native scanner is executable and identical to the measured build.
+PASS  All five large local trees exceeded 20,000 entries. File and folder counts and logical bytes matched GNU find -xdev (regular files only for bytes).
