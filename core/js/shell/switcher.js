@@ -17,11 +17,11 @@
  * an entry with no window of its own (a panel in Atmos's window) shows its
  * icon there. One ring marks the lit tile and glides to the next as Tab
  * steps, rather than each tile lighting in turn. A middle click closes a
- * tile's window, as on the taskbar.
+ * tile's window, as on the taskbar; Delete the lit one's.
  */
 import { escapeHtml } from '../core/escape-html.js';
 import { taskbarIcon } from '../core/taskbar-icons.js';
-import { safeIcon, imageIcon } from './icons.js';
+import { imageIcon } from './icons.js';
 import { tileSizes, drawShot } from './window-shot.js';
 
 const core = window.atmosCore;
@@ -39,9 +39,7 @@ let sizes = [];    // per tile: its picture's box (window-shot.js)
 const painted = [];  // per tile: the newest picture asked for, so an older one decoding late doesn't cover it
 
 function icon(entry) {
-  if (entry.kind === 'window') return imageIcon(entry.icon, { mono: entry.mono === true, fallback: taskbarIcon('window') });
-  if (entry.kind === 'panel') return safeIcon(entry.icon) || taskbarIcon('panel');
-  return taskbarIcon('panel');
+  return imageIcon(entry.icon, { mono: entry.mono === true, fallback: taskbarIcon('window') });
 }
 
 // The tiles in the list: not one closed that's still shrinking away (gone from the list already).
@@ -119,7 +117,7 @@ async function paint(index, jpeg) {
 }
 
 /**
- * A tile closed (a middle click: main.js asked its window to close): out of the list at once, so the numbers that
+ * A tile closed (main.js asked its window to close): out of the list at once, so the numbers that
  * follow (a picture, a click) are the rest's; it shrinks away, and the rest close up after it. `next`: the one lit now
  * (Alt+Tab says).
  */

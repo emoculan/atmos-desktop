@@ -87,7 +87,7 @@ test('main.js, and all that moved out of it into core/system, registers every ch
   assert.match(main, /createFilesMain\(\{[^;]*\n  page: _page, roles: _roles, ROLE,/, 'Files is given the gate itself');
   assert.doesNotMatch(main, /_filesHandle\(|'files:/, 'every Files channel is in files-main.cjs');
   // What moved out of main.js: every main-process file in core/system, but the terminal's and the system services' own, and the browser's (system/web: a gate of its own, checked below).
-  const moved = ['command', 'computer', 'devices', 'extensions', 'lock', 'look', 'shell', 'taskbar', 'wallpaper'].flatMap(dir => {
+  const moved = ['appearance', 'command', 'computer', 'devices', 'extensions', 'lock', 'shell', 'taskbar', 'wallpaper'].flatMap(dir => {
     const folder = path.join(__dirname, '..', '..', 'system', dir);
     return fs.readdirSync(folder).filter(name => name.endsWith('.cjs') && !name.endsWith('.test.cjs')).map(name => ({ name, text: fs.readFileSync(path.join(folder, name), 'utf8') }));
   });
@@ -120,24 +120,23 @@ test('main.js, and all that moved out of it into core/system, registers every ch
   assert.deepEqual(desktopToo.sort(), ['files:index-open', 'files:index-search']);
   assert.match(source, /return record\?\.role === ROLE\.desktop && \(desktop \|\| !panelWindows\(\)\);/);
   for (const channel of filesChannels) channels.add(channel);
-  // The file index (Phase 1): its status and its switch (Files' ⋯ menu since 10 Dec 2026) Files' window's alone (the gate above).
+  // The file index (Phase 1): its status and its switch (on the drive's page in Files) Files' window's alone (the gate above).
   for (const channel of ['files:set-index', 'files:index-status', 'files:index-open', 'files:index-search']) assert.ok(filesChannels.includes(channel), `${channel}: Files' window alone`);
   for (const channel of [
     'app:version', 'appearance:color-scheme',
     'plugins:list', 'services:list', 'extension-state:load-all', 'extension-state:save', 'extension-state:save-sync', 'extensions:set-enabled',
-    'extensions:approve', 'extensions:revoke', 'extensions:restart', 'extensions:notify', 'extensions:open-link', 'extensions:fetch', 'extensions:fetch-abort',
+    'extensions:approve', 'extensions:revoke', 'extensions:restart', 'extensions:notify', 'extensions:notification-click', 'extensions:notification-listening', 'extensions:open-link', 'extensions:fetch', 'extensions:fetch-abort',
     'extensions:manager-status', 'extensions:install', 'location:allow-detect',
     'power:run', 'taskbar:slots', 'taskbar:slot-say', 'slot-popup:size', 'extensions:now-playing',
   ]) {
     assert.ok(channels.has(channel), `${channel} goes through the gate`);
   }
-  // Every channel the Atmos page's preload uses is one of them, or Core's
-  // web host's (its own gate), or an extension's (extension-host.cjs).
+  // Every channel the Atmos page's preload uses is one of them, or the web
+  // engine's (web:…: a gate of its own, in the extension that brings it), or
+  // an extension's (extension-host.cjs).
   const preload = fs.readFileSync(path.join(__dirname, '..', '..', 'preload.js'), 'utf8');
   const used = [...preload.matchAll(/ipcRenderer\.(?:invoke|send|sendSync)\('([^']+)'/g)].map(match => match[1]);
-  const web = fs.readFileSync(path.join(__dirname, '../../system/web/web-host.cjs'), 'utf8');
-  const webChannels = new Set([...web.matchAll(/handle\('(web:[^']+)'/g)].map(match => match[1]));
-  for (const channel of used) assert.ok(channels.has(channel) || webChannels.has(channel), `${channel} (used by the page) is gated`);
+  for (const channel of used) assert.ok(channels.has(channel) || channel.startsWith('web:'), `${channel} (used by the page) is gated`);
   // Atmos Files' calls go through its own helper in the preload (call('files:…')).
   for (const [, channel] of preload.matchAll(/call\('(files:[^']+)'/g)) assert.ok(filesChannels.includes(channel), `${channel} (Files) is gated`);
   // The see-through window is gone (Atmos 0.24): nothing makes the window

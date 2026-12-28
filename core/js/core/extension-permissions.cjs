@@ -47,9 +47,8 @@ const LEGACY_KEYS = ['resources', 'opens', 'ai', 'overlay', 'control'];
 // atmos.midi: what MIDI keyboards and controllers play, channel messages
 // only, input only (the Atmos page opens MIDI; a frame never gets Web MIDI,
 // which Chromium gives only with system-exclusive messages). "webrtc" isn't
-// one either: CSP doesn't cover WebRTC, so STUN and TURN reach any host
-// whatever "network" lists. Without it, Core takes RTCPeerConnection and the
-// rest out of the extension's frames before its code runs (atmos-ext-protocol.cjs).
+// one either: it reaches any host, whatever "network" lists. Without it, the
+// extension's frames can't connect with WebRTC (extension-frames.cjs).
 const BROWSER_PERMISSIONS = ['geolocation', 'clipboard-read', 'notifications', 'media', 'display-capture', 'wasm', 'midi', 'webrtc'];
 // Electron objects Core can hand to a main.cjs through its context.
 const CONTEXT_ELECTRON = ['app', 'BrowserWindow', 'dialog', 'shell'];
@@ -230,7 +229,6 @@ function permissionsAdded(current, approved) {
   if (hosts.length) added.network = hosts;
   if (now.ipc && !before.ipc) added.ipc = true;
   if (now.web && !before.web) added.web = true;
-  if (now.overlay && !before.overlay) added.overlay = true;
   if (now.nowPlaying && !before.nowPlaying) added.nowPlaying = true;
   // Reading where nothing was, or writing where it only read.
   if (now.folders && now.folders !== before.folders && !(before.folders === 'write')) added.folders = now.folders;

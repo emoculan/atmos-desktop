@@ -79,7 +79,7 @@ function readMonitor(json) {
 // The Lua is hypr.cjs's (the one place Atmos builds Lua for Hyprland): only
 // integers go in.
 const { TASKBAR_HEIGHT, HYPRCTL, lua: hyprLua } = require('./hypr.cjs');
-const { EDGE_LIGHT_PRESETS, DEFAULT_EDGE_LIGHT_PRESET, isPresetId } = require('../../system/look/edge-light-presets.cjs');
+const { EDGE_LIGHT_PRESETS, DEFAULT_EDGE_LIGHT_PRESET, isPresetId } = require('../../system/appearance/edge-light-presets.cjs');
 /** Hyprland's Lua for the kept space: the taskbar's (all of it, or none while it hides itself). */
 const reservedLua = autohide => hyprLua.reserved(autohide);
 /** Hyprland's Lua for a scale of `steps`/120. */
@@ -89,7 +89,7 @@ const pointerLua = (steps, speed = 100) => hyprLua.pointer(steps, speed);
 
 /** The window grid's points Settings offers (0: off); hyprland.lua reads the same. */
 const WINDOW_GRIDS = Object.freeze([0, 16, 32, 64, 128]);
-/** Until you choose (25 Dec: "we should ship it default"); off is "window-grid-last" alone, the size to go back to. */
+/** Until you choose; off is "window-grid-last" alone, the size to go back to. */
 const WINDOW_GRID_DEFAULT = 64;
 /**
  * display.conf read: { scale (a number or null), autohide, shellWindows }.

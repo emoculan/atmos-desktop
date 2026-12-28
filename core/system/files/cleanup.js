@@ -4,23 +4,24 @@
  * to clear it: the hold is the asking, let go and nothing happens. What's
  * cleared drains out of its row and the bar into what's free, in one
  * movement. Under them, your biggest folders, only to open, and on the
- * system's drive the apps installed.
+ * system's drive what Files shows and indexes of it, and the apps installed.
  *
- *   const cleanup = createCleanup({ api, path, onFolder(path), onApp(app), onAppMenu(app, event), onCleared(), say(text) });
- *   cleanup.element, cleanup.close()
+ *   const cleanup = createCleanup({ api, path, onFolder(path), onApp(app), onAppMenu(app, event), onCleared(), say(text),
+ *                                   switches() → [{ label, checked, run(on) }] });
+ *   cleanup.element, cleanup.close(), cleanup.drawSwitches() (one of them changed)
  */
 import { UI } from './icons.js';
 import * as M from './model.js';
 import { t, tc, errorText as localizedError } from './i18n.js';
 
-const errorText = code => localizedError(code, errorText(code));
+const errorText = code => localizedError(code, M.errorText(code));
 const countLabel = (n, one = 'item', many = 'items') => tc(n, one, many);
 
 const HOLD_MS = { trash: 1100, packages: 700, downloads: 700 }; // the Trash is for good: longer
 const DRAIN_MS = 900;
 const WATCH_MS = 1500, AWAY_MS = 5 * 60 * 1000;
 const ROWS = {
-  trash: { title: t('Trash'), sub: item => t('{count}, for good', { count: countLabel(item.count) }), hint: t('Hold to empty') },
+  trash: { title: t('Trash'), sub: item => countLabel(item.count), hint: t('Hold to empty') },
   packages: { title: t('Old packages'), sub: () => t('Asks for your password'), hint: t('Hold to clear') },
   downloads: { title: t('Download caches'), sub: item => item.names.join(', '), hint: t('Hold to clear') },
 };
@@ -28,14 +29,14 @@ const seen = new Map(); // a drive's last answer: shown at once the next time, t
 
 const make = (tag, className, text = '') => { const element = document.createElement(tag); element.className = className; element.textContent = text; return element; };
 
-export function createCleanup({ api, path, onFolder, onApp, onAppMenu, onCleared = () => {}, say = () => {} }) {
+export function createCleanup({ api, path, onFolder, onApp, onAppMenu, onCleared = () => {}, say = () => {}, switches = () => [] }) {
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const element = make('div', 'files-clean');
   const free = make('span', 'files-clean-free'), of = make('span', 'files-clean-of');
   const figure = make('div', 'files-clean-figure');
-  const bar = make('div', 'files-clean-bar'), list = make('div', 'files-clean-rows'), folders = make('div', 'files-clean-folders');
+  const bar = make('div', 'files-clean-bar'), list = make('div', 'files-clean-rows'), folders = make('div', 'files-clean-folders'), shows = make('div', 'files-clean-switches');
   figure.append(free, of);
-  element.append(figure, bar, list, folders);
+  element.append(figure, bar, list, folders, shows);
   const rows = new Map(); // id -> { element, size, part, item, busy }
   let now = null;         // what's shown: { space, items, folders }
   let closed = false, looking = null, lookedAt = 0, moving = false, watching = 0;
@@ -191,6 +192,21 @@ export function createCleanup({ api, path, onFolder, onApp, onAppMenu, onCleared
     }
   }
 
+  /** Hidden files, and the file index with its options (files-app.js driveSwitches). */
+  function drawSwitches() {
+    if (closed || path !== '/') return;
+    const had = shows.contains(document.activeElement) ? document.activeElement.parentElement.textContent : null;
+    shows.replaceChildren(make('div', 'files-place-heading', 'Files'), ...switches().map(({ label, checked, run }) => {
+      const line = make('label', 'files-clean-switch', label), box = make('input', 'ctx-control-toggle');
+      box.type = 'checkbox';
+      box.checked = checked;
+      box.addEventListener('change', () => run(box.checked));
+      line.append(box);
+      return line;
+    }));
+    [...shows.querySelectorAll('label')].find(line => line.textContent === had)?.querySelector('input').focus();
+  }
+
   /** Every app installed (their desktop entries), a click to open. */
   async function drawApps() {
     let apps;
@@ -231,6 +247,7 @@ export function createCleanup({ api, path, onFolder, onApp, onAppMenu, onCleared
   now = seen.get(M.keyOf(path)) || null;
   if (now) draw();
   void look();
+  drawSwitches();
   if (path === '/') void drawApps();
-  return { element, close() { closed = true; clearTimeout(watching); window.removeEventListener('focus', back); } };
+  return { element, drawSwitches, close() { closed = true; clearTimeout(watching); window.removeEventListener('focus', back); } };
 }

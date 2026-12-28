@@ -15,26 +15,24 @@
  *     page, roles, ROLE   the gate every channel is registered through
  *     panelWindows()      the windows' host (panel-window-host.cjs), or null
  *     appCatalog(), launchApp(id), setWallpaper(where), controlPath()
- *     runInTerminal(line) a line in a new Terminal tab; false: it didn't open
+ *     runInTerminal(line), terminalIn(folder)   a new Terminal tab: the line run in it, or started there; false: it didn't open
  *   → { files, prefs, open, openFromApp, registerProtocol, start, … }
  */
-const fs = require('fs');
+const fs = require('./disk-fs.cjs');
 const path = require('path');
 const { Readable } = require('stream');
 const { createFilesHost } = require('./files-host.cjs');
 const { createPickerServer } = require('./files-picker.cjs');
-const { createFileChooser } = require('./files-chooser.cjs');
 const { searchTestEnv } = require('./files-search.cjs');
 const { createFileIndex } = require('./files-index.cjs');
 const { parseQuery } = require('./files-search-query.cjs');
 const { createRemovable } = require('./files-removable.cjs');
 const { createFilesPrefs } = require('./files-prefs.cjs');
 const { CLEAN_PACKAGES } = require('./files-clean.cjs');
-const { createFolderHandler } = require('./files-handler.cjs');
+const { openTerminal } = require('./files-terminal.cjs');
 const { pathOfUri } = require('./files-places.cjs');
-const { findSystemBin } = require('../../../js/core/system-bin.cjs');
 
-function createFilesMain({ electron, page: _page, roles: _roles, ROLE, appEnv, panelWindows, appCatalog, launchApp, setWallpaper, runInTerminal, controlPath }) {
+function createFilesMain({ electron, page: _page, roles: _roles, ROLE, appEnv, panelWindows, appCatalog, launchApp, setWallpaper, runInTerminal, terminalIn = () => false, controlPath }) {
   const { app, BrowserWindow, clipboard, ClipboardItem, nativeImage, protocol, shell, utilityProcess, webContents } = electron;
   let _filesHost = null;
   let _filesPrefsStore = null;
@@ -87,7 +85,6 @@ function createFilesMain({ electron, page: _page, roles: _roles, ROLE, appEnv, p
   // Who may use Files: its own window (a panel window whose panel is 'files'), or, without panel windows, Atmos's one window.
   // `desktop`: Atmos's own desktop window too, panel windows or not (its command bar: fast search's channels).
   function _mayUseFiles(event, desktop = false) {
-    if (!_filesPrefs().enabled()) return false;
     const record = _roles.of(event);
     if (record?.role === ROLE.panel) return record.panel === 'files';
     return record?.role === ROLE.desktop && (desktop || !panelWindows());
@@ -159,7 +156,15 @@ function createFilesMain({ electron, page: _page, roles: _roles, ROLE, appEnv, p
   _filesHandle('files:list-cancel', (owner, request) => { _filesListings.get(`${owner.key}:${_filesRequest(request)}`)?.abort(); return true; });
   _filesHandle('files:infos', (_owner, dir, names) => _files().infos(dir, names));
   _filesHandle('files:open', (_owner, where) => _files().open(where));
-  _filesHandle('files:open-terminal', (_owner, where) => _files().openTerminal(where));
+  // A terminal in the folder shown (its menu, or / typed as the path): a new tab of Atmos's, or without it the computer's own (files-terminal.cjs).
+  _filesHandle('files:terminal', async (_owner, where) => {
+    const folder = await _files().folderAt(where);
+    if (terminalIn(folder)) return;
+    await openTerminal({
+      folder, env: appEnv(), spawn: require('child_process').spawn, apps: appCatalog().list(), execFor: id => appCatalog().execFor(id),
+      runs: file => { try { fs.accessSync(file, fs.constants.X_OK); return true; } catch { return false; } },
+    });
+  });
   // The text look (files-text.cjs): a text file read, and written back whole; `seen` only as numbers.
   _filesHandle('files:read-text', (_owner, where) => _files().readText(where));
   // Its git history, only ever read (files-history.cjs): its commits, and its text at one of them.
@@ -198,8 +203,9 @@ function createFilesMain({ electron, page: _page, roles: _roles, ROLE, appEnv, p
   });
   _filesHandle('files:search-cancel', (owner, search) => _files().searchCancel(owner, String(search)));
   _filesHandle('files:audio-info', (_owner, where) => _files().audioInfo(where));
-  _filesHandle('files:audio-cover', (owner, where) => _files().audioCover(owner, where));
+  _filesHandle('files:audio-cover', (owner, where, played) => _files().audioCover(owner, where, { played: played === true }));
   _filesHandle('files:audio-shape', (owner, where) => _files().audioShape(owner, where));
+  _filesHandle('files:viewer-first', (_owner, where) => _files().viewerFirst(where));
   _filesHandle('files:apps-for', (_owner, where) => _files().appsFor(where));
   // Files' Applications place: every installed app (the command bar's list, desktop-entries.cjs), and one started.
   _filesHandle('files:apps', () => appCatalog().list().map(({ id, name, generic, icon }) => ({ id, name, generic, icon })));
@@ -270,7 +276,7 @@ function createFilesMain({ electron, page: _page, roles: _roles, ROLE, appEnv, p
   _filesHandle('files:cancel', owner => { _files().cancel(owner); return true; });
   // The tools (files-tools.cjs): one at a time per window, its progress as 'files:tool-progress'.
   const _toolProgress = owner => progress => owner.send('files:tool-progress', progress && typeof progress === 'object' ? progress : {});
-  _filesHandle('files:convert', (owner, values, id) => _files().convert(owner, values, String(id), _toolProgress(owner)));
+  _filesHandle('files:convert', (owner, values, id, size) => _files().convert(owner, values, String(id), size === null ? null : String(size), _toolProgress(owner)));
   _filesHandle('files:compress', (owner, values) => _files().compress(owner, values, _toolProgress(owner)));
   _filesHandle('files:extract', (owner, where) => _files().extract(owner, where, _toolProgress(owner)));
   _filesHandle('files:tool-cancel', owner => _files().cancelTool(owner));
@@ -308,30 +314,9 @@ function createFilesMain({ electron, page: _page, roles: _roles, ROLE, appEnv, p
   });
   // Folders asked for before (or while) the window was there: its to take, once.
   _filesHandle('files:take-pending', () => _filesPending.splice(0));
-  // Settings' switch (the desktop page's Settings): Files offered or not. Off: its window closes.
-  _page.handle('files:enabled', [ROLE.desktop], () => _filesPrefs().enabled());
-  _page.handle('files:set-enabled', [ROLE.desktop], async (_event, on) => {
-    _filesPrefs().set({ enabled: on === true });
-    if (on !== true) {
-      panelWindows()?.quit('files');
-      await _stopPicker();
-      // No Files, no folders handed to it: the folder handler goes too (the default before given back).
-      if (_filesPrefs().get().handler.on) await _setFolderHandler(false).catch(() => {});
-      // …and the file chooser: GTK's dialog again.
-      if ((await _fileChooser().state().catch(() => ({}))).on) await _fileChooser().set(false).catch(() => {});
-      // The index stops (kept: its own switch deletes it).
-      await _fileIndexMade?.stop();
-    } else {
-      void _bootFileIndex();
-      void _startPicker();
-    }
-    // Drives and mounts watched while Files can be opened (it's off: nothing to tell).
-    if (_filesPrefs().enabled()) _removable().start(); else _removableMade?.stop();
-    return _filesPrefs().enabled();
-  });
 
   // ── Atmos Files' index (files-index.cjs; docs/ATMOS_FILES.md) ──
-  // Atmos Files → ⋯ menu → "Index my files" (Settings' until 10 Dec 2026), off by default: the
+  // Atmos Files → the drive's page → "Index my files" (Settings' until 10 Dec 2026), off by default: the
   // names, sizes and dates of the files in your home (never what's in them)
   // in $XDG_DATA_HOME/atmos/files-index (0700; its files 0600), kept by a
   // utility process of its own at the lowest priority. Off: stopped, and the
@@ -374,9 +359,8 @@ function createFilesMain({ electron, page: _page, roles: _roles, ROLE, appEnv, p
     })();
     return _fileIndexMaking;
   }
-  /** As Atmos starts (a little after), or Files switched on: the index running if it's on; leftovers of one deleted if it's off. */
+  /** As Atmos starts (a little after): the index running if it's on; leftovers of one deleted if it's off. */
   async function _bootFileIndex() {
-    if (!_filesPrefs().enabled()) return;
     try { (await _fileIndex())?.boot(); } catch (error) { console.warn(`[files] index: ${error.code || 'EFAIL'}`); }
   }
   _filesHandle('files:index-status', async () => (await _fileIndex())?.status() ?? null);
@@ -460,13 +444,12 @@ function createFilesMain({ electron, page: _page, roles: _roles, ROLE, appEnv, p
     if (!_filesPrefs().get().index.on) return [];
     return _files().folderTotals(where, real => _indexAsk('folder-totals', { path: real }));
   });
-  // The switch and its options: Files' own (its ⋯ menu; 10 Dec 2026, out of Settings), checked as Files' other channels.
+  // The switch and its options: Files' own (the drive's page), checked as Files' other channels.
   _filesHandle('files:set-index', async (_owner, change) => {
     if (!change || typeof change !== 'object') return null;
     const index = await _fileIndex();
     try {
       if (typeof change.on === 'boolean') {
-        if (change.on && !_filesPrefs().enabled()) throw Object.assign(new Error('Atmos Files is switched off'), { code: 'EINVAL' });
         await index.setOn(change.on);
       }
       if (typeof change.includeRepos === 'boolean' || typeof change.fts === 'boolean' || typeof change.hidden === 'boolean') index.setOptions({ includeRepos: change.includeRepos, fts: change.fts, hidden: change.hidden });
@@ -476,73 +459,17 @@ function createFilesMain({ electron, page: _page, roles: _roles, ROLE, appEnv, p
     }
   });
 
-  // ── Atmos Files as the folder handler (files-handler.cjs) ──
-  // Settings → Panels → Atmos Files → "Open folders from other apps", off by
-  // default: $XDG_DATA_HOME/applications/atmos-files.desktop and xdg-mime's
-  // default for inode/directory; off, the default before is given back and
-  // that one file removed. A folder opened from another app comes through the
-  // control channel (atmos-control open-folder), checked here before Files
-  // goes there (_openFolderFromApp).
-  let _folderHandlerMade = null;
-  /** atmos-control's absolute path (the atmos-desktop package puts it in /usr/bin), from the system's folders, never PATH; or null. */
-  function _atmosControlPath() {
-    return findSystemBin('atmos-control', { own: true });
-  }
-  function _folderHandler() {
-    if (!_folderHandlerMade) {
-      // xdg-mime sees your home and XDG folders, and nothing else of Atmos's environment.
-      const env = { PATH: '/usr/bin:/bin' };
-      for (const name of ['HOME', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CONFIG_DIRS', 'XDG_DATA_DIRS', 'XDG_CURRENT_DESKTOP']) if (typeof process.env[name] === 'string') env[name] = process.env[name];
-      _folderHandlerMade = createFolderHandler({ fs, execFile: require('child_process').execFile, dataHome: _xdgDir('XDG_DATA_HOME', '.local', 'share'), env, control: _atmosControlPath() });
-    }
-    return _folderHandlerMade;
-  }
-  async function _folderHandlerState() {
-    const handler = _folderHandler();
-    const saved = _filesPrefs().get().handler;
-    const state = await handler.state();
-    return { on: saved.on && state.installed, available: !!_atmosControlPath(), file: handler.file, isDefault: state.isDefault, previous: saved.previous };
-  }
-  async function _setFolderHandler(on) {
-    const handler = _folderHandler();
-    if (on) {
-      if (!_filesPrefs().enabled()) throw Object.assign(new Error('Atmos Files is switched off'), { code: 'EINVAL' });
-      const { previous } = await handler.install();
-      const kept = _filesPrefs().get().handler;
-      // Switched on again while on: the default noted the first time stays the one to give back.
-      _filesPrefs().set({ handler: { on: true, previous: kept.on && kept.previous ? kept.previous : previous } });
-    } else {
-      await handler.uninstall(_filesPrefs().get().handler.previous);
-      _filesPrefs().set({ handler: { on: false, previous: null } });
-    }
-    return _folderHandlerState();
-  }
-  _page.handle('files:handler', [ROLE.desktop], () => _folderHandlerState());
-  _page.handle('files:set-handler', [ROLE.desktop], async (_event, on) => {
-    try { return await _setFolderHandler(on === true); }
-    catch (error) { return { ...(await _folderHandlerState().catch(() => ({}))), error: typeof error.code === 'string' ? error.code : 'EFAIL', message: String(error.message).slice(0, 200) }; }
-  });
-  // Atmos Files as the desktop's file chooser (files-chooser.cjs: your portals.conf naming linux/portal/atmos-portal).
-  let _fileChooserMade = null;
-  const _fileChooser = () => (_fileChooserMade ??= createFileChooser({ fs, execFile: require('child_process').execFile, configHome: _xdgDir('XDG_CONFIG_HOME', '.config'), env: { ...process.env } }));
-  _page.handle('files:chooser', [ROLE.desktop], () => _fileChooser().state());
-  _page.handle('files:set-chooser', [ROLE.desktop], async (_event, on) => {
-    try {
-      if (on === true && !_filesPrefs().enabled()) throw Object.assign(new Error('Atmos Files is switched off'), { code: 'EINVAL' });
-      return await _fileChooser().set(on === true);
-    } catch (error) {
-      return { ...(await _fileChooser().state().catch(() => ({}))), error: typeof error.code === 'string' ? error.code : 'EFAIL', message: String(error.message).slice(0, 200) };
-    }
-  });
-
   /** What another app opened with Atmos Files (`where`: a file:// URI or an absolute path), checked: a tab there; a file's
-   *  folder with it chosen, a picture or a video in the viewer. */
-  async function _openFolderFromApp(where) {
-    if (!_filesPrefs().enabled()) return;
+   *  folder with it chosen, a picture or a video in the viewer, a song playing. `asTyped`: one that can't be opened goes to
+   *  Files as it is, which says why. */
+  async function _openFolderFromApp(where, { asTyped = false } = {}) {
     const bytes = where.startsWith('file://') ? pathOfUri(where) : Buffer.from(where, 'utf8').toString('latin1');
     if (!bytes) return;
     let folder;
-    try { folder = await _files().folderToOpen(bytes); } catch (error) { console.warn(`[files] a folder from another app wasn't opened (${error.code || 'EFAIL'})`); return; }
+    try { folder = await _files().folderToOpen(bytes); } catch (error) {
+      if (!asTyped) { console.warn(`[files] a folder from another app wasn't opened (${error.code || 'EFAIL'})`); return; }
+      folder = where;
+    }
     _filesPending.push(typeof folder === 'string' ? folder : { path: folder.folder, select: folder.select, view: true });
     if (_filesPending.length > 8) _filesPending.shift();
     if (panelWindows()) panelWindows().open('files');
@@ -568,7 +495,7 @@ function createFilesMain({ electron, page: _page, roles: _roles, ROLE, appEnv, p
     void _showInFiles(full).then(shown => { if (!shown) _systemShowItemInFolder(full); }, () => _systemShowItemInFolder(full));
   };
   async function _showInFiles(full) {
-    if (!_filesPrefs().enabled() || typeof full !== 'string' || !full.startsWith('/')) return false;
+    if (typeof full !== 'string' || !full.startsWith('/')) return false;
     let shown;
     try { shown = await _files().itemToShow(Buffer.from(full, 'utf8').toString('latin1')); } catch { return false; }
     _pendShow(shown);
@@ -598,7 +525,7 @@ function createFilesMain({ electron, page: _page, roles: _roles, ROLE, appEnv, p
   /** The picker's window while it has one (hidden too, when it keeps running), else null. */
   const _pickWindow = () => { const page = panelWindows()?.pageOf(_PICK_WINDOW); return page ? BrowserWindow.fromWebContents(page.contents) : null; };
   async function _askPicker(request, signal, nonce) {
-    if (!panelWindows() || !_filesPrefs().enabled() || typeof nonce !== 'string' || !nonce) return null;
+    if (!panelWindows() || typeof nonce !== 'string' || !nonce) return null;
     // The last picker's window gone first (it closes as it answers), or hidden (kept running, as you chose).
     for (let tries = 0; tries < 40 && panelWindows().isOpen(_PICK_WINDOW) && _pickWindow()?.isVisible() !== false; tries++) await new Promise(resolve => setTimeout(resolve, 50));
     if (signal.aborted) return null;
@@ -630,7 +557,7 @@ function createFilesMain({ electron, page: _page, roles: _roles, ROLE, appEnv, p
     });
   }
   async function _startPicker() {
-    if (_pickerServer || !panelWindows() || !_filesPrefs().enabled()) return;
+    if (_pickerServer || !panelWindows()) return;
     const control = controlPath();
     if (!control) return;
     const server = createPickerServer({ net: require('net'), fs, socketPath: path.join(path.dirname(control), 'picker.sock'), ask: _askPicker, globs2: _mimeGlobs2, log: line => console.log(line) });
@@ -661,19 +588,13 @@ function createFilesMain({ electron, page: _page, roles: _roles, ROLE, appEnv, p
     return true;
   });
 
-  /** Files' window opened or brought forward, at `where` if given (a new tab there): rev/files [path]. */
+  /** Files' window opened or brought forward, at `where` if given (a new tab there, a file shown or played): rev/files [path]. */
   function _openFiles(where) {
-    if (!_filesPrefs().enabled()) return false;
     if (typeof where === 'string' && where.length <= 4096 && !where.includes('\0')) {
       const expanded = where === '~' || where.startsWith('~/') ? path.join(app.getPath('home'), where.slice(1)) : where;
-      if (expanded.startsWith('/')) {
-        _filesPending.push(expanded);
-        if (_filesPending.length > 8) _filesPending.shift();
-      }
+      if (expanded.startsWith('/')) void _openFolderFromApp(expanded, { asTyped: true });
     }
-    const opened = panelWindows() ? panelWindows().open('files') : false;
-    for (const owner of _filesOwners.values()) owner.send('files:pending');
-    return opened;
+    return panelWindows() ? panelWindows().open('files') : false;
   }
 
   // Atmos Files' viewer (files-media.cjs): what a token made for Files' window shows.
@@ -690,10 +611,10 @@ function createFilesMain({ electron, page: _page, roles: _roles, ROLE, appEnv, p
     });
   }
 
-  /** As Atmos starts: the index a little after (nothing at boot competes with it), drives watched while Files is on. */
+  /** As Atmos starts: the index a little after (nothing at boot competes with it), drives watched. */
   function start() {
     setTimeout(() => void _bootFileIndex(), _FILE_INDEX_DELAY_MS);
-    if (_filesPrefs().enabled()) _removable().start();
+    _removable().start();
   }
 
   return {

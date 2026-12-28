@@ -21,6 +21,16 @@ new_openable = """function openable(type, stat, hierarchy = NO_HIERARCHY) {
   if (type === 'application/vnd.appimage' || type === 'application/x-iso9660-appimage' || type === 'application/x-appimage') return { open: true };
   const why = neverOpened(type, hierarchy);"""
 
+# A source build of the fork already has the installer exception. Keep the
+# full opener preconditions and the exact MIME set in this compatibility check.
+fork_types = "const APPIMAGE_TYPES = new Set(['application/vnd.appimage', 'application/x-iso9660-appimage', 'application/x-appimage']);"
+fork_openable = old_openable.replace("  const why = neverOpened(type, hierarchy);", """  // AppImages are packages: a registered installer may open them, but Files never runs them itself.
+  if (APPIMAGE_TYPES.has(type)) return { open: true };
+  const why = neverOpened(type, hierarchy);""")
+if fork_types in text and fork_openable in text:
+    print("AppImage installer handling already present")
+    sys.exit(0)
+
 if new_openable not in text:
     if old_openable not in text:
         raise SystemExit("files-open.cjs: openable block not matched")

@@ -45,6 +45,9 @@ test('nothing typed: Atmos\'s own few, Power last, as a rail; the apps found by 
     assert.deepEqual(titles({ rows }), ['Terminal', 'Files', 'Settings', 'Power'], String(text));
     assert.ok(rows.every(row => !row.app), 'none of them an app');
   }
+  const monitor = suggest('', { panels: [...PANELS, { id: 'device-monitor', label: 'Device Monitor', icon: 'bars.svg' }], power: true, restack: true, terminal: true, files: true });
+  assert.deepEqual([titles(monitor), monitor.rail], [['Terminal', 'Files', 'Device Monitor', 'Settings', 'Power'], true], 'Device Monitor, unless it\'s turned off');
+  assert.deepEqual([monitor.rows[2].mark, monitor.rows[2].enter], ['bars.svg', { run: { command: 'switch', target: 'device-monitor' } }]);
   assert.deepEqual(titles(suggest('', { panels: PANELS })), ['Settings'], 'outside the session: what of them there is');
   assert.deepEqual(titles(suggest('', { panels: PANELS, power: true })), ['Settings'], 'without the shell\'s windows, no screen for it');
   const session = { panels: PANELS, power: true, restack: true };
@@ -192,7 +195,7 @@ test('rev/settings opens Settings, or a page of it', async () => {
   assert.deepEqual(appearance.rows[0].enter, { run: { command: 'settings', target: 'appearance' } });
   assert.deepEqual(titles(suggest('settings ext')), ['Settings → Extensions']);
   assert.deepEqual(titles(suggest('rev/settings nope')), ['note: Settings has no page called “nope”.']);
-  assert.deepEqual(SETTINGS_PAGES.map(page => page.id), ['atmos', 'appearance', 'desktop', 'system', 'keyboard', 'files', 'extensions']);
+  assert.deepEqual(SETTINGS_PAGES.map(page => page.id), ['atmos', 'appearance', 'desktop', 'system', 'keyboard', 'extensions']);
   // Their names until 28 Oct: where they went.
   assert.match(titles(suggest('rev/settings hotkeys'))[0], /Settings → Keyboard/);
   // Wiring went (27 Oct): where the look is changed now.
@@ -652,7 +655,7 @@ test('installed apps by name: Enter starts one (Core does), with its icon', asyn
   assert.deepEqual(titles(suggest('rev/steam', { apps: APPS })), ['Steam'], 'with the prefix too');
   assert.deepEqual(titles(suggest('momentum mod', { apps: APPS })), ['Momentum Mod Playtest'], 'by its whole name, spaces and all');
   assert.deepEqual(titles(suggest('games', { apps: APPS })), ['Steam'], 'by a keyword');
-  assert.deepEqual(titles(suggest('file', { apps: APPS })), ['Settings → Files', 'Dolphin'], 'by its generic name; Atmos\'s own first');
+  assert.deepEqual(titles(suggest('file', { apps: APPS })), ['Dolphin'], 'by its generic name');
   assert.equal('icon' in suggest('dolphin', { apps: APPS }).rows[0], false, 'an icon that isn\'t a data: image is left out');
   assert.deepEqual(titles(suggest('s', { apps: APPS })).filter(title => title === 'Steam'), [], 'not from one letter');
   // Atmos's own places stay first: "sett" is Settings, not an app called Settings Manager.
@@ -673,6 +676,14 @@ test('rev/intro: only with the shell\'s windows; Enter plays it', async () => {
   const at = text => suggest(text, { restack: true });
   assert.deepEqual(at('rev/intro').rows[0].enter, { run: { command: 'intro', target: null } });
   assert.ok(!suggest('rev/').rows.some(row => row.title === 'Preview the shutdown animation'), 'not without them');
+});
+
+test('order: Order Windows, first for its name in full or in part, and its undo', async () => {
+  const { suggest } = await load();
+  const at = text => suggest(text, { restack: true }).rows;
+  for (const text of ['order', 'order windows', 'order ', 'Order Win']) assert.deepEqual(at(text)[0].enter, { run: { command: 'order', target: null } }, text);
+  assert.deepEqual(at('order undo')[0].enter, { run: { command: 'order', target: 'undo' } });
+  assert.ok(!suggest('order', {}).rows.some(row => row.enter?.run?.command === 'order'), 'not without the shell\u2019s windows');
 });
 
 test('rev/restack (rev/reset-windows): only with the shell\'s windows; Enter runs it', async () => {

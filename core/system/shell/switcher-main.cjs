@@ -5,7 +5,7 @@
  * it does at each step is switcher.cjs, the pictures window-previews.cjs, both
  * beside this; the page that draws it is core/js/shell/switcher.js.
  *
- *   createSwitcherMain({ page, roles, ROLE, shell, windows, withIcons, shellCache })
+ *   createSwitcherMain({ page, roles, ROLE, shell, windows, withIcons })
  *     page, roles, ROLE   the gate every channel is registered through
  *     shell(), windows()  main.js's own, as they are now
  *   → { start, command, cancel }   command(word): a key's, from the compositor (atmos-control)
@@ -13,7 +13,7 @@
 const { switcherEntries, shownEntries, createSwitcher } = require('./switcher.cjs');
 const { createWindowPreviews, createLivePicture } = require('./window-previews.cjs');
 
-function createSwitcherMain({ page: _page, roles: _roles, ROLE, shell: _shell, windows: _windows, withIcons: _withIcons, shellCache: _shellCache }) {
+function createSwitcherMain({ page: _page, roles: _roles, ROLE, shell: _shell, windows: _windows, withIcons: _withIcons }) {
   // Alt+Tab (switcher.cjs): Hyprland's binds say each step (atmos-control);
   // the switcher's window says which entry was clicked. While either is open,
   // Esc, Enter and the arrows come from Hyprland's binds too, wherever the
@@ -56,6 +56,7 @@ function createSwitcherMain({ page: _page, roles: _roles, ROLE, shell: _shell, w
     // Closed: a commit that crossed its step (above), unless it's the second word for one just chosen (Alt up seen twice).
     if (command === 'switcher-commit') { if (open) _switcher.commit(); else if (Date.now() - _switcherClosedAt > 500) _lateCommitAt = Date.now(); }
     else if (command === 'switcher-cancel') _switcher.cancel();
+    else if (open && command === 'switcher-close') _closeEntry(_switcher.state().index);
     else if (open && (command === 'switcher-left' || command === 'switcher-up')) _switcher.move(-1);
     else if (open && (command === 'switcher-right' || command === 'switcher-down')) _switcher.move(1);
   }
@@ -64,16 +65,15 @@ function createSwitcherMain({ page: _page, roles: _roles, ROLE, shell: _shell, w
   _page.handle('switcher:cancel', [ROLE.shell], () => { _switcher?.cancel(); return true; });
   // Tab there with it open to stay (nothing held): on, or back.
   _page.handle('switcher:step', [ROLE.shell], (_event, back) => (_switcher?.move(back === true ? -1 : 1) ? true : null));
-  // A tile middle-clicked, as on the taskbar: its window asked to close as its own close button would (an app may ask to
-  // save first), or its panel in Atmos's window closed. The tile goes; the switcher stays open, and goes with the last.
-  _page.handle('switcher:close', [ROLE.shell], (_event, index) => {
-    const at = Number(index);
+  // A tile closed (a middle click, or Delete on the lit one): its window asked to close as its own close button would (an app may ask to
+  // save first). The tile goes; the switcher stays open, and goes with the last.
+  function _closeEntry(at) {
     const gone = _switcher?.remove(at);
     if (!gone) return null;
-    if (gone.kind === 'window') _shell()?.closeApp(gone.address);
-    else if (gone.kind === 'panel') for (const contents of _roles.contentsOf([ROLE.desktop])) contents.send('shell:message', 'panel-close', { id: gone.id });
+    _shell()?.closeApp(gone.address);
     return true;
-  });
+  }
+  _page.handle('switcher:close', [ROLE.shell], (_event, index) => _closeEntry(Number(index)));
   // Alt+` in Atmos's own window (window-keys.js), with the shell's windows: Alt+Tab's
   // switcher, held (on, or back with Shift), and Alt coming up there chooses.
   _page.handle('switcher:hold', [ROLE.desktop, ROLE.panel, ROLE.shell], (_event, back) => {
@@ -84,9 +84,8 @@ function createSwitcherMain({ page: _page, roles: _roles, ROLE, shell: _shell, w
 
   /** Made with the shell's windows (shell-main.cjs): once, as Atmos starts. */
   function start() {
-    // Alt+Tab: one list of windows (the window model and the
-    // desktop's panels), drawn in one window; each chosen as the taskbar would.
-    const entriesNow = () => switcherEntries({ windows: _withIcons(_windows().list()), panels: _shellCache.get('panels')?.list || [], selfPid: process.pid });
+    // Alt+Tab: one list of windows (the window model's), drawn in one window; each chosen as the taskbar would.
+    const entriesNow = () => switcherEntries({ windows: _withIcons(_windows().list()), selfPid: process.pid });
     // Each window's picture (window-previews.cjs), taken as it opens: the last ones at once, the new as they come.
     // One opening is one list (each Tab draws the same again): its pictures go with its number.
     const previews = createWindowPreviews({ kept: _windowPictures });
@@ -109,7 +108,7 @@ function createSwitcherMain({ page: _page, roles: _roles, ROLE, shell: _shell, w
       restOn(entries[index]);
       if (!fresh) return;
       const mine = opening;
-      // By the entry, not where it was: one closed meanwhile (a middle click) moves the rest along.
+      // By the entry, not where it was: one closed meanwhile moves the rest along.
       const asked = [...entries];
       previews.open(asked.map(entry => (entry.kind === 'window' ? entry.stableId : null)), (at, jpeg) => {
         const now = entries.indexOf(asked[at]);
@@ -117,16 +116,11 @@ function createSwitcherMain({ page: _page, roles: _roles, ROLE, shell: _shell, w
       });
     };
     const clearSwitcher = () => { openEntries = null; previews.close(); _livePicture.stop(); _toSwitcher({ type: 'hide' }); };
-    const chooseEntry = entry => {
-      if (entry.kind === 'window') { _shell()?.bringForward(entry.address); return; }
-      _shell()?.raiseDesktop();
-      if (entry.kind === 'panel') for (const contents of _roles.contentsOf([ROLE.desktop])) contents.send('shell:message', 'panel-activate', { id: entry.id });
-    };
     _switcher = createSwitcher({
       list: entriesNow,
       show: ({ entries, index, stays }) => { drawSwitcher('hold', entries, index, stays); _shell()?.showSwitcher({ focus: stays }); },
       hide: ({ giveBack }) => { _switcherClosedAt = Date.now(); clearSwitcher(); _shell()?.hideSwitcher({ giveBack }); },
-      choose: chooseEntry,
+      choose: entry => _shell()?.bringForward(entry.address),
       drop: ({ at, entries, index }) => { _toSwitcher({ type: 'remove', index: at, lit: index }); restOn(entries[index]); },
     });
   }

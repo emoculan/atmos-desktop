@@ -6,7 +6,7 @@
   </picture>
 </p>
 
-![The Atmos desktop: a Terminal over the wallpaper, and the taskbar](docs/images/desktop.webp)
+![Opening Files and Settings from the launcher, turning the wallpaper's hue, dragging the desktop, and changing wallpapers](docs/images/canvas.webp)
 
 Atmos is a desktop for Arch Linux, inspired by Windows. No desktop icons, just
 a space you can drag around like a canvas.
@@ -20,7 +20,6 @@ on Hyprland.
 archinstall and set:
 
 - Profile: Minimal
-- Audio: PipeWire
 - Network: NetworkManager
 - User account: yourself, as a superuser (sudo)
 - Locales: your keyboard layout, language and time zone
@@ -75,7 +74,7 @@ Select something and the sidebar shows it, without opening another app:
 - Drives, with what you can clear
 
 It also converts media, zips and unzips, and searches your home folder
-instantly.
+instantly once you turn its index on.
 
 ## Extensions
 
@@ -106,7 +105,7 @@ use or contribute to Atmos: [more about Rev and $REV](docs/REV.md).
 
 ## License
 
-[GPL-3.0](LICENSE), with the [Atmos Extension Exception](LICENSE-EXCEPTION.md).
+[GPL-3.0](LICENSE), with the [Atmos Extension Exception](EXTENSION-EXCEPTION.md).
 Copyright 2026 samsaraserenade; see [NOTICE](NOTICE).
 
 Extensions that use Atmos only through its SDK (MIT) can have any licence,

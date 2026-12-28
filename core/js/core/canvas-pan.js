@@ -1,6 +1,6 @@
 /**
- * The desktop as a canvas (11 Nov: "could you make my background essentially an infinite canvas? So as well as being
- * able to move the windows I can also move essentially my view on their positions as a whole"): the left button
+ * The desktop as a canvas:
+ * the left button
  * pressed on the bare desktop (nothing of Atmos's over it: no panel, menu or Settings), held and moved, moves every
  * app's window on this workspace with the pointer, as if the view moved over them. Atmos's main process passes it on
  * (canvas:grab); hyprland.lua says which windows, and Atmos's compositor moves them until the button is let go. The wallpaper,
@@ -10,18 +10,9 @@
  *   startCanvasPan({ core, root }) → stop()
  */
 
-// The panel host over the desktop (index.html #media-fullscreen): its sections, there (and the size of the screen) in
-// the session even with no panel in them.
-const HOST_PARTS = '#media-fullscreen, .panel-section, .panel-section-content';
-const NOT_HOST = ':scope *:not(.panel-section):not(.panel-section-content)';
-
-/**
- * A press on `target` is on the bare desktop: the page itself, or a part of its panel host with nothing in it (a panel
- * shown in the desktop window fills it, and isn't).
- */
+/** A press on `target` is on the bare desktop: the page itself. */
 export function bareDesktop(target, root = document) {
-  if (target === root.documentElement || target === root.body) return true;
-  return !!target?.matches?.(HOST_PARTS) && !!target.closest('#media-fullscreen') && !target.querySelector(NOT_HOST);
+  return target === root.documentElement || target === root.body;
 }
 
 export function startCanvasPan({ core = globalThis.atmosCore, root = document } = {}) {

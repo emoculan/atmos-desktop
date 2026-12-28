@@ -34,7 +34,6 @@ const prefsFile = path.join(PROFILE_DIR, 'files-prefs.json');
 if (!fs.existsSync(prefsFile)) {
   fs.writeFileSync(prefsFile, JSON.stringify({
     format: 1,
-    enabled: true,
     hidden: false,
     sort: { key: 'name', descending: false },
     preview: { on: true, width: 440 },
@@ -119,14 +118,14 @@ const _panelWindowsShim = {
   },
 };
 
-const _appEnv = () => ({ ...filesAppEnv(terminalEnv(process.env, { version: app.getVersion() })), LC_ALL: 'C' });
+// files-open.cjs sets the C locale for gio queries. Applications and terminals keep the user's locale.
+const _appEnv = () => filesAppEnv(terminalEnv(process.env, { version: app.getVersion() }));
 
 const _filesMain = createFilesMain({
   electron: { app, BrowserWindow, clipboard, ClipboardItem, nativeImage, protocol, shell, utilityProcess, webContents },
   page: _page,
   roles: _roles,
   ROLE,
-  inSession: false,
   controlPath: () => null,
   appEnv: _appEnv,
   panelWindows: () => _panelWindowsShim,

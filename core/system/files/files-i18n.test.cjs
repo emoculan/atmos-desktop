@@ -30,6 +30,16 @@ test('Turkish translator: catalogs, interpolation, counts, error codes and type 
   assert.equal(tr.typeLabel('PDF document'), 'PDF belgesi');
 });
 
+test('the combined bar, drive switches and conversion controls keep their Turkish labels', async () => {
+  const { t, count } = (await load()).createTranslator('tr');
+  assert.equal(t('Search, or a path'), 'Arama veya dosya yolu');
+  assert.equal(t('{search}, or type a path', { search: t('Filter this folder') }), 'Bu klasörü filtrele veya bir yol yazın');
+  assert.equal(t('Open Terminal here'), 'Burada Uçbirim Aç');
+  assert.equal(t('Index code projects'), 'Kod projelerini dahil et');
+  assert.equal(t('Format'), 'Biçim');
+  assert.equal(count(2, 'new file', 'new files'), '2 yeni dosya');
+});
+
 test('English translator keeps the source strings and English plurals', async () => {
   const I = await load();
   const en = I.createTranslator('en_US.UTF-8');

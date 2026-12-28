@@ -95,7 +95,36 @@ function createExtensionPreferences(filePath) {
     return true;
   }
 
-  return { disabledIds, isEnabled, setEnabled, standIns, setStandIn, clearStandIn };
+  /**
+   * Notifications (Settings → Desktop): on unless switched off.
+   * Kept beside enablement in the same file, as a single `notifications: false`.
+   */
+  function notificationsEnabled() {
+    return read().notifications !== false;
+  }
+
+  function setNotificationsEnabled(on) {
+    const state = read();
+    if (on === true) delete state.notifications;
+    else state.notifications = false;
+    write(state);
+    return on === true;
+  }
+
+  /** Whether a notification makes a sound (Settings → Desktop): off unless switched on. */
+  function notificationSound() {
+    return read().notificationSound === true;
+  }
+
+  function setNotificationSound(on) {
+    const state = read();
+    if (on === true) state.notificationSound = true;
+    else delete state.notificationSound;
+    write(state);
+    return on === true;
+  }
+
+  return { disabledIds, isEnabled, setEnabled, standIns, setStandIn, clearStandIn, notificationsEnabled, setNotificationsEnabled, notificationSound, setNotificationSound };
 }
 
 module.exports = { createExtensionPreferences };
