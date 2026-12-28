@@ -5,6 +5,8 @@ without the Atmos session or compositor: one Electron window, the Files
 window, on KDE Plasma (or another desktop). It is a fork helper, separate
 from the upstream Atmos desktop package.
 
+Use the [signed fork channel](ATMOS_FILES_RELEASE.md) for builds from `atmos-files`. The upstream channel described below remains available for installations without the fork marker.
+
 ## What it installs
 
 | Installed path | Source | What it does |

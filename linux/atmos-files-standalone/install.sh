@@ -4,6 +4,10 @@
 # select Atmos Files as the file manager and enable the update timer.
 set -euo pipefail
 
+if [[ $# -gt 1 || ( $# -eq 1 && $1 != --fork ) ]]; then
+  echo 'Usage: install.sh [--fork]' >&2
+  exit 2
+fi
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
@@ -27,6 +31,10 @@ install -m 0755 "$ROOT/filemanager1-dbus.py" "$DATA_DIR/filemanager1-dbus.py"
 install -m 0644 "$ROOT/atmos-files-icon.png" "$DATA_DIR/atmos-files-icon.png"
 install -m 0755 "$ROOT/patch-files-open.py" "$DATA_DIR/"
 install -m 0644 "$ROOT/verify-release.cjs" "$ROOT/verify-candidate.cjs" "$ROOT/trusted-keys.json" "$DATA_DIR/"
+if [[ ${1:-} == --fork || -f "$DATA_DIR/fork-channel" ]]; then
+  install -m 0644 "$ROOT/fork-keys.json" "$DATA_DIR/"
+  touch "$DATA_DIR/fork-channel"
+fi
 install -m 0644 "$ROOT/patches/atmos-bitlocker.patch" "$DATA_DIR/patches/atmos-bitlocker.patch"
 # 2.0.26 ships the terminal menu and respects the desktop default image viewer;
 # remove the old local patch scripts if an earlier install left them behind.

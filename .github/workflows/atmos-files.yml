@@ -1,0 +1,208 @@
+name: Atmos Files sync and release
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+concurrency:
+  group: atmos-files-production
+  cancel-in-progress: false
+
+env:
+  PIPELINE: linux/atmos-files-standalone/release/pipeline.cjs
+
+jobs:
+  plan:
+    if: github.repository == 'emoculan/atmos-desktop' && github.ref == 'refs/heads/atmos-files'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      issues: read
+      actions: read
+    outputs:
+      sync: ${{ steps.plan.outputs.sync }}
+      publish: ${{ steps.plan.outputs.publish }}
+      tree: ${{ steps.plan.outputs.tree }}
+      desktop: ${{ steps.plan.outputs.desktop }}
+      release: ${{ steps.plan.outputs.release }}
+      version: ${{ steps.plan.outputs.version }}
+      digest: ${{ steps.plan.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node "$PIPELINE" plan
+
+  package:
+    needs: plan
+    if: needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      DESKTOP: ${{ needs.plan.outputs.desktop }}
+      SOURCE_TREE: ${{ needs.plan.outputs.tree }}
+      UPSTREAM_VERSION: ${{ needs.plan.outputs.version }}
+      UPSTREAM_DIGEST: ${{ needs.plan.outputs.digest }}
+    outputs:
+      digest: ${{ steps.pack.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: pack
+        run: |
+          node "$PIPELINE" reproduce
+          sudo apt-get update -qq
+          sudo apt-get install -y squashfs-tools
+          mkdir dist
+          bash linux/atmos-files-standalone/release/build.sh dist
+          echo "digest=$(sha256sum dist/*.AppImage | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: files-${{ github.run_id }}-${{ github.run_attempt }}
+          path: dist/*.AppImage
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+
+  check:
+    needs: [plan, package]
+    if: >-
+      always() && !cancelled() && needs.plan.result == 'success' &&
+      ((needs.plan.outputs.publish == 'true' && needs.package.result == 'success') ||
+       (needs.plan.outputs.publish == 'false' && needs.plan.outputs.sync == 'true'))
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      DESKTOP: ${{ needs.plan.outputs.desktop }}
+      SOURCE_TREE: ${{ needs.plan.outputs.tree }}
+      UPSTREAM_VERSION: ${{ needs.plan.outputs.version }}
+      UPSTREAM_DIGEST: ${{ needs.plan.outputs.digest }}
+    steps:
+      - name: Use Arch coreutils and an unprivileged test user
+        run: |
+          pacman -Syu --noconfirm --needed nodejs git python squashfs-tools
+          useradd -m tester
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.plan.outputs.publish == 'true'
+        with:
+          name: files-${{ github.run_id }}-${{ github.run_attempt }}
+          path: dist
+      - name: Test the exact merged tree with read-only permissions
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          node "$PIPELINE" reproduce
+          git read-tree -u -m HEAD "$SOURCE_TREE"
+          test "$(git write-tree)" = "$SOURCE_TREE"
+          git diff --cached --check
+          chown -R tester "$GITHUB_WORKSPACE"
+          runuser -u tester -- env HOME=/home/tester bash -ec '
+            node --test --test-timeout=35000 linux/tests/atmos-files-{release,compat}.test.cjs \
+              core/system/files/files-{folder-sizes,i18n,model,view}.test.cjs \
+              core/system/files/host/files-{folder-load,folder-native,folder-workers,host}.test.cjs
+          '
+      - name: Exercise the immutable packaged artifact in an isolated profile
+        if: needs.plan.outputs.publish == 'true'
+        env:
+          EXPECTED: ${{ needs.package.outputs.digest }}
+        run: |
+          echo "$EXPECTED  dist/Atmos-Files-$UPSTREAM_VERSION-linux-x64.AppImage" | sha256sum -c -
+          runuser -u tester -- env HOME=/home/tester bash -ec '
+            node docs/evidence/10-files-release/verify-install.cjs dist/*.AppImage "$UPSTREAM_VERSION"
+          '
+
+  integrate:
+    needs: [plan, check]
+    if: always() && !cancelled() && needs.check.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: write
+      issues: read
+    outputs:
+      source: ${{ steps.sync.outputs.source }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: sync
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DESKTOP: ${{ needs.plan.outputs.desktop }}
+          SYNC: ${{ needs.plan.outputs.sync }}
+          SOURCE_TREE: ${{ needs.plan.outputs.tree }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          node "$PIPELINE" integrate
+
+  release:
+    needs: [plan, package, check, integrate]
+    if: needs.plan.outputs.publish == 'true' && needs.integrate.outputs.source != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: atmos-files-release
+    permissions:
+      contents: write
+      issues: read
+    env:
+      SOURCE_SHA: ${{ needs.integrate.outputs.source }}
+      SOURCE_TREE: ${{ needs.plan.outputs.tree }}
+      TESTED_DIGEST: ${{ needs.package.outputs.digest }}
+      UPSTREAM_VERSION: ${{ needs.plan.outputs.version }}
+      UPSTREAM_DIGEST: ${{ needs.plan.outputs.digest }}
+      RELEASE_COMMIT: ${{ needs.plan.outputs.release }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: files-${{ github.run_id }}-${{ github.run_attempt }}
+          path: dist
+      - name: Confirm branch, upstream signature and open issues again
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node "$PIPELINE" prepare
+      - name: Sign only the validated artifact
+        env:
+          FILES_SIGNING_KEY: ${{ secrets.FILES_SIGNING_KEY }}
+        run: node "$PIPELINE" signPackage
+      - name: Verify the draft before making it latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node "$PIPELINE" publish
+
+  report:
+    needs: [plan, package, check, integrate, release]
+    if: always() && failure() && github.repository == 'emoculan/atmos-desktop' && github.ref == 'refs/heads/atmos-files'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Stop automation and open one issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULTS: Plan ${{ needs.plan.result }}, package ${{ needs.package.result }}, check ${{ needs.check.result }}, sync ${{ needs.integrate.result }}, release ${{ needs.release.result }}
+        run: node "$PIPELINE" report
