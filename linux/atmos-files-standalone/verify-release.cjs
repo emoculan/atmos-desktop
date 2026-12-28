@@ -45,6 +45,26 @@ function keyIdFor(publicKey) {
   return crypto.createHash('sha256').update(publicKey.export({ type: 'spki', format: 'der' })).digest('hex').slice(0, 16);
 }
 
+// A fork revision has its own ordering. SemVer ignores build metadata,
+// while users migrating from the matching upstream runtime must get it.
+function forkVersion(value) {
+  const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\+files\.([1-9]\d*))?$/.exec(value);
+  if (!match) throw Error('unsupported release version');
+  return match.slice(1).map(part => BigInt(part || 0));
+}
+function checkFork(index, current, file) {
+  const next = forkVersion(index.core.version);
+  const base = next.slice(0, 3).join('.');
+  if (!next[3] || index.name !== 'Atmos Files' || index.upstream?.version !== base ||
+      !/^[0-9a-f]{40}$/.test(index.core.commit) || !/^[0-9a-f]{40}$/.test(index.core.tree) ||
+      !/^[0-9a-f]{40}$/.test(index.upstream.commit) || !/^[0-9a-f]{64}$/.test(index.upstream.digest) ||
+      file !== 'Atmos-Files-' + base + '-linux-x64.AppImage') throw Error('unexpected fork package');
+  if (current === 'none') return;
+  const old = forkVersion(current);
+  const first = next.findIndex((n, i) => n !== old[i]);
+  if (first >= 0 && next[first] < old[first]) throw Error('refusing automatic downgrade');
+}
+
 function main() {
   const indexFile = process.argv[2];
   const keysFile = process.argv[3] || path.join(__dirname, 'trusted-keys.json');
@@ -97,10 +117,14 @@ function main() {
   });
   if (!installer) fail('index.json lists no safe Linux x64 AppImage');
 
+  if (process.argv[4] === '--fork-current') {
+    try { checkFork(index, process.argv[5], installer.file); } catch (error) { fail(error.message); }
+  }
   console.log(core.version.trim());
   console.log(installer.file);
   console.log(installer.sha256);
   console.log(String(installer.size));
 }
 
-main();
+module.exports = { canonicalJson, keyIdFor, checkFork };
+if (require.main === module) main();

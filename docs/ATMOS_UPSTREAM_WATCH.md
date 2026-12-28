@@ -1,5 +1,7 @@
 # Atmos Upstream Watch
 
+[İmzalı fork kanalı](ATMOS_FILES_RELEASE.md) seçiliyse sürüm kontrolü fork paketini izler. Upstream commit takibi ve `desktop` aynası aynı şekilde çalışır. GitHub Actions, `atmos-files` dalını cihazdan bağımsız eşitler.
+
 `linux/atmos-files-standalone/upstream-watch/` — Atmos Files fork'unu upstream
 `desktop` dalı, `desktop-latest` sürümü ve `emoculan/atmos-desktop` PR'ları
 için hafif bir systemd user timer'ıyla izler. Ana çalışma ağacından bağımsız

@@ -1,0 +1,10 @@
+PASS independent production trust rejects a test signature
+PASS idle 4 active of four original processes
+PASS moderate I/O pressure 2 active of four original processes
+PASS critical I/O pressure 1 active of four original processes
+PASS transfer overrides idle 1 active of four original processes
+PASS recovery 4 active of four original processes
+PASS original helpers completed with exact totals
+PASS signed same-base migration preserves the packaged launcher
+PASS repeat check and damaged download leave the active package intact
+PASS rollback restores the original runtime

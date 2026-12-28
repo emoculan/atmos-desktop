@@ -54,7 +54,9 @@ const CONFIG = {
   devBranches: devBranchCandidates(),
   updateService: process.env.ATMOS_WATCH_UPDATE_SERVICE || 'atmos-files-update.service',
   releaseIndexUrl: process.env.ATMOS_WATCH_RELEASE_INDEX_URL ||
-    'https://github.com/samsaraserenade/atmos-desktop/releases/download/desktop-latest/index.json',
+    (fs.existsSync(path.join(XDG_DATA_HOME, 'atmos-files', 'fork-channel'))
+      ? 'https://github.com/emoculan/atmos-desktop/releases/latest/download/index.json'
+      : 'https://github.com/samsaraserenade/atmos-desktop/releases/download/desktop-latest/index.json'),
   notify: envBool('ATMOS_WATCH_NOTIFY', true),
   errorCooldownMs: envNumber('ATMOS_WATCH_ERROR_COOLDOWN_SEC', 6 * 60 * 60) * 1000,
   fullPrRefreshMs: envNumber('ATMOS_WATCH_FULL_PR_REFRESH_SEC', 24 * 60 * 60) * 1000,
@@ -561,14 +563,14 @@ function checkConflict(identity, upstreamSha, previousConflict, errors, events) 
 function checkRelease(previousRelease, errors, events) {
   const response = runCmd('curl', ['-fsSL', '--max-time', '20', CONFIG.releaseIndexUrl], { timeout: 30000 });
   if (!response.ok) {
-    errors.push({ source: 'release', message: `desktop-latest/index.json alınamadı: ${cmdFailure(response)}` });
+    errors.push({ source: 'release', message: `index.json alınamadı: ${cmdFailure(response)}` });
     return previousRelease || null;
   }
   let data;
   try {
     data = JSON.parse(response.stdout);
   } catch {
-    errors.push({ source: 'release', message: 'desktop-latest/index.json geçerli JSON değil' });
+    errors.push({ source: 'release', message: 'index.json geçerli JSON değil' });
     return previousRelease || null;
   }
   const version = String(data && data.core && data.core.version || '').trim();
@@ -990,7 +992,7 @@ function buildSummary(state) {
   lines.push('- Kural: yalnız doğru depo + fast-forward; başka dal/checkout değiştirilmez.');
   lines.push('');
   lines.push('## Atmos Files sürümü');
-  lines.push(`- desktop-latest/index.json: ${release.version || 'henüz okunamadı'}`);
+  lines.push(`- ${CONFIG.releaseIndexUrl.includes('/emoculan/') ? 'atmos-files' : 'desktop-latest'}/index.json: ${release.version || 'henüz okunamadı'}`);
   lines.push(`- Baseline sürüm: ${release.baselineVersion || 'yok'}`);
   lines.push(`- Son tetiklenen sürüm: ${release.triggeredVersion || 'yok'}`);
   lines.push(`- Tetikleyici durumu: ${release.triggerState || 'yok'}${release.lastTriggeredAt ? ` (${localTime(release.lastTriggeredAt)})` : ''}`);
