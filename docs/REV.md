@@ -1,18 +1,17 @@
 # Rev
 
-<img width="1200" height="630" alt="Rev, the mascot of Atmos" src="https://github.com/user-attachments/assets/e643b74c-6c2b-4df2-b5a3-27341c40e9fa" />
+![Rev, a small figure in a yellow raincoat, walking through the rain and leaving colour behind](images/rev-rain.webp)
 
-Rev, the mascot of Atmos, has a community token.
+Nobody knows much about Rev.
 
-- Contract address: `5dw5MXrnW4wbqerxhUr4jAg92BeRjnux7Nf5RKHhpump`
-- [$REV on pump.fun](https://pump.fun/coin/5dw5MXrnW4wbqerxhUr4jAg92BeRjnux7Nf5RKHhpump)
+## $REV
 
-$REV trading on pump.fun is currently the only official way to support the
-project.
+<img src="images/rev-token.png" width="100%" alt="I hold 100 million of the 1 billion $REV, about 10%. It's locked until 24 September 2027, then released monthly over a year.">
 
-I chose it over a donation link because I think it's more exciting lmao. I earn
-creator fees from it, and I hold 100 million $REV (about 10%). That's
-[locked](https://lock.jup.ag/escrow/J1VLxGkaRHvGbSF8c55wAV9BSwgu7wDKzPoAwmPntjXW)
-until 24 September 2027, then released monthly over a year.
+<a href="https://pump.fun/coin/5dw5MXrnW4wbqerxhUr4jAg92BeRjnux7Nf5RKHhpump"><img src="images/rev-pump.png" width="50%" alt="$REV on pump.fun"></a><a href="https://lock.jup.ag/escrow/J1VLxGkaRHvGbSF8c55wAV9BSwgu7wDKzPoAwmPntjXW"><img src="images/rev-lock.png" width="50%" alt="Jupiter Lock: see it locked"></a>
 
-You don't need the token to download, use or contribute to Atmos. It will always be free and open source.
+```
+5dw5MXrnW4wbqerxhUr4jAg92BeRjnux7Nf5RKHhpump
+```
+
+Every $REV trade pays me a small creator fee, which helps fund Atmos. I thought it'd be more exciting than a donation link lmao. You don't need any to use Atmos, it's free and open source.

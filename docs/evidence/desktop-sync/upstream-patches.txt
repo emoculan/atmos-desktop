@@ -1,0 +1,9 @@
+Patched files-open.cjs
+patching file core/preload.js
+Hunk #1 succeeded at 503 (offset 10 lines).
+patching file core/system/files/files-app.js
+patching file core/system/files/host/files-host.cjs
+patching file core/system/files/host/files-main.cjs
+Hunk #1 succeeded at 129 (offset -3 lines).
+patching file core/system/files/host/files-removable.cjs
+candidate ok: 2.0.26

@@ -26,12 +26,12 @@ import { readSavedNamespace, forgetStateNamespaces } from '../persist.js';
 import { emit, on } from './events.js';
 import { openMenu, closeOpenMenu, openMenuOwner } from './context-menu.js';
 import {
-  registerPanelPlugin, activatePanelPlugin, isPanelPluginRegistered, listPanelPlugins, ensureDefaultPanelPlugin, restorePanelWorkspace,
+  registerPanelPlugin, unregisterPanelPlugin, activatePanelPlugin, isPanelPluginRegistered, ensureDefaultPanelPlugin,
 } from './panel-registry.js';
 import { channelMessage } from '../sdk/midi-filter.mjs';
 import { surfaceDocument } from './surface-document.js';
-import { registerSettingsPanel } from './settings-registry.js';
-import { registerBootHook, runBootHooks } from './boot-registry.js';
+import { registerSettingsPanel, unregisterSettingsPanel } from './settings-registry.js';
+import { registerBootHook, runBootHooks, unregisterBootHook } from './boot-registry.js';
 import { onAppearanceChange, appearanceState, getAppFont, importedFontData } from './appearance.js';
 import { onSemanticColorChange } from './semantic-colors.js';
 import { checkExtensionCompatibility } from './capabilities.js';
@@ -41,7 +41,6 @@ import { createLocationHub } from './location-hub.js';
 import { createLocationClient } from './location-client.js';
 import { relayAvailable, relayRequest, onPush, onRelay, relayPush } from './frame-relay.js';
 import { forgetEarlierLocation, takeEarlierLocation } from './location-legacy.js';
-import { webFor } from '../../system/web/web-layer.js';
 import { atmosKeysForFrames, shortcutsForFrames, takenFromFrames } from './keymap.mjs';
 
 // allow-popups: a link a frame opens in a new window (target="_blank") goes
@@ -76,6 +75,7 @@ const _globalKeyCodes = new Set();
 const _withBootFrame = new Set();  // "kind:id" of framed extensions that have a boot.js
 const _stopped = new Set();        // "kind:id" stopped this session: its approval was removed, or you removed it (stopExtensions)
 const _removedStops = new Set();   // of those, the ones you removed (main.js _stopRemovedNow)
+const _forgottenStops = new Set(); // of those, developer folders you stopped developing (Settings)
 const _keyRemovers = new Map();    // "kind:id" -> takes its boot frame's keys off the document (_takeBootKeys)
 // Methods exposed by boot frames. Callers that arrive before a boot frame
 // has started wait for it (awaitService) instead of failing.
@@ -422,6 +422,11 @@ window.atmosCore?.onExtensionsStopped?.((refs, info) => {
 // A click on a notification a frame showed goes to every frame of its extension.
 window.atmosCore?.onExtensionNotificationClick?.((kind, id, tag) => {
   _broadcast(`${kind}:${id}`, 'notificationClick', { tag });
+});
+window.atmosCore?.onExtensionNotificationFocusPanel?.((kind, id) => {
+  if (_awayFromDesktop) return;
+  const extension = _framed.get(`${kind}:${id}`);
+  if (extension) _showPanel(extension);
 });
 onSemanticColorChange(_queueAppearanceBroadcast);
 
@@ -1068,6 +1073,7 @@ function _createFrame(extension, surface, container, { presentation = null, hidd
       if (!window.atmosCore?.showExtensionNotification) return Promise.resolve(false);
       return window.atmosCore.showExtensionNotification(extension.kind, extension.id, options);
     },
+    notificationClickListening: listening => window.atmosCore?.notificationListening?.(extension.kind, extension.id, listening === true),
     // A link it asks Atmos to open. Whether this frame has the keyboard
     // (where your last click or key went) is what lets a sandboxed one open
     // without asking; main.js checks the timing, in this frame's window.
@@ -1129,8 +1135,8 @@ function _createFrame(extension, surface, container, { presentation = null, hidd
       _closeWindow();
     },
     // Web pages (Atmos Browser), for an extension with full access declaring "web"
-    // (the bridge checks both again): see web-layer.js.
-    web: extension.access !== 'sandboxed' && extension.permissions?.web === true ? webFor(extension, iframe, surface.type) : null,
+    // (the bridge checks both again): the side in this page of the engine it brings (web-seat.cjs).
+    web: extension.access !== 'sandboxed' && extension.permissions?.web === true ? _webFor?.(extension, iframe, surface.type) ?? null : null,
   };
 
   let glassLayer = null;
@@ -1283,9 +1289,11 @@ function _stoppedNote(extension, container) {
   note.className = 'atmos-extension-stopped';
   const name = document.createElement('strong');
   name.textContent = extension.manifest?.displayName || extension.id;
-  note.append(name, document.createTextNode(_removedStops.has(key(extension))
-    ? ' stopped: you removed it. It\u2019s deleted when Atmos restarts.'
-    : ' stopped: you removed its approval. It\u2019s gone at the next start, unless you approve it again.'));
+  note.append(name, document.createTextNode(_forgottenStops.has(key(extension))
+    ? ' stopped: you stopped developing it from that folder.'
+    : _removedStops.has(key(extension))
+      ? ' stopped: you removed it. It\u2019s deleted when Atmos restarts.'
+      : ' stopped: you removed its approval. It\u2019s gone at the next start, unless you approve it again.'));
   container.appendChild(note);
 }
 
@@ -1327,8 +1335,6 @@ function _registerContribution(extension, surface) {
       label: surface.label,
       icon,
       default: surface.default,
-      // One Atmos ships with (core/built-in-extensions.json; none since 28 Oct): the panel Atmos opens on.
-      builtIn: extension.builtIn === true,
       // A panel with Core-drawn glass ("glass": true) follows the panels'
       // own blur and opacity (Glass in Settings → Appearance).
       panelAppearance: !!surface.glass,
@@ -1530,19 +1536,38 @@ export function mountSettingsWindow({ plugins = [], services = [], ref, containe
  * background frames. Resolves how many were loaded.
  */
 export async function loadApprovedExtensions(list = []) {
+  const shown = list.flatMap(extension => _forgetStopped(key(extension)));
   const plugins = list.filter(item => item.kind === 'plugin' && !_framed.has(key(item)));
   const services = list.filter(item => item.kind === 'service' && !_framed.has(key(item)));
-  const hadPanels = listPanelPlugins().length > 0;
   const count = _registerFramed({ plugins, services });
-  // The first panel there is: out of the empty state onto it, as startup
-  // does when there are panels (core/app.js).
-  if (!hadPanels && listPanelPlugins().length) {
-    document.getElementById('media-fullscreen')?.classList.remove('panel-host-empty');
-    ensureDefaultPanelPlugin();
-    restorePanelWorkspace();
-  }
+  for (const id of shown) if (isPanelPluginRegistered(id)) activatePanelPlugin(id);
+  ensureDefaultPanelPlugin(); // without the shell's windows: the first there is, or its panel was shown and it has none now
   await runBootHooks(); // only the new ones: the rest have run
   return count;
+}
+
+/** A developer folder you removed and are adding again: what it registered goes, so it registers as a new one. Its panels that were shown. */
+function _forgetStopped(ref) {
+  if (!_forgottenStops.delete(ref)) return [];
+  const shown = [];
+  for (const surface of _framed.get(ref)?.frame?.contributions || []) {
+    if (surface.surface === 'panel') { if (unregisterPanelPlugin(surface.id)) shown.push(surface.id); }
+    else if (surface.surface === 'settings') unregisterSettingsPanel(surface.id);
+    else if (surface.surface === 'boot') unregisterBootHook(ref);
+  }
+  _bootFrames.delete(ref);
+  _elsewhere.delete(ref);
+  _framed.delete(ref);
+  _stopped.delete(ref);
+  return shown;
+}
+
+// The web engine's side in this page (its web-layer.js webFor), where the main process plugged one in.
+let _webFor = null;
+/** Before an extension that shows web pages is loaded: its engine's side in this page. */
+export async function readyWeb(plugins = []) {
+  if (_webFor || !plugins.some(item => item.access !== 'sandboxed' && item.permissions?.web === true && item.active !== false && item.enabled !== false)) return;
+  try { ({ webFor: _webFor } = await import('../../system/web/web-layer.js')); } catch (error) { console.warn('[extension-frames] no web engine here:', error.message); }
 }
 
 function _registerFramed({ plugins = [], services = [] }) {
@@ -1593,6 +1618,7 @@ export function stopExtensions(refs = [], { reason = 'approval' } = {}) {
     if (!extension || _stopped.has(ref)) continue;
     _stopped.add(ref);
     if (reason === 'removed') _removedStops.add(ref);
+    if (reason === 'forgot') _forgottenStops.add(ref);
     _midiListeners.delete(ref);
     count += 1;
     for (const record of [...(_frames.get(ref) || [])]) record.stop?.();

@@ -53,8 +53,8 @@ export const POWER_COMMANDS = Object.freeze([
 /** The Ctrl+Alt+Delete screen, with all of those on it (js/shell/leave.js): where the shell's windows are, to draw it. */
 const POWER_COMMAND = Object.freeze({ name: 'power', label: 'Power', glyph: 'power', about: 'Lock, sleep, restart, shut down or log out (Ctrl+Alt+Delete)' });
 
-/** What the bar shows with nothing typed, those of them listed here (power only in the Atmos session). */
-const AT_REST = Object.freeze(['terminal', 'files', 'settings', 'power']);
+/** What the bar shows with nothing typed: commands, and an app Atmos comes with by its panel; those of them that are here (power only in the Atmos session). */
+const AT_REST = Object.freeze(['terminal', 'files', 'device-monitor', 'settings', 'power']);
 
 /** rev/terminal: Atmos's Terminal panel, listed only where it is (Linux; `suggest`'s `terminal`). */
 const TERMINAL_COMMAND = Object.freeze({ name: 'terminal', label: 'Terminal', glyph: 'terminal', args: 'new', about: 'Open the terminal, or a new tab in it', optionalArgs: true });
@@ -77,6 +77,13 @@ const FIND_COMMAND = Object.freeze({ name: 'find', label: 'Find files', glyph: '
  */
 const INTRO_COMMAND = Object.freeze({ name: 'intro', label: 'Preview the shutdown animation', glyph: 'play', about: 'Play it, and come back' });
 const RESTACK_COMMAND = Object.freeze({ name: 'restack', label: 'Put Atmos\u2019s windows right', glyph: 'windows', about: 'Put Atmos\u2019s windows right: on top as they should be, back on the screen, nothing stuck', aliases: ['reset-windows'] });
+
+/** order: your windows side by side, none over another, and `order undo` back (main.js shell:order-windows), with the shell's windows. */
+const ORDER_COMMAND = Object.freeze({ name: 'order', label: 'Order Windows', glyph: 'windows', args: 'undo', about: 'Put your windows side by side, none over another', optionalArgs: true });
+const ORDER_CHOICES = Object.freeze([
+  { id: 'windows', label: 'Order Windows', about: ORDER_COMMAND.about },
+  { id: 'undo', label: 'Undo Order Windows', about: 'Put them back where they were' },
+].map(Object.freeze));
 
 /** rev/screenshot: the snipping tool, in the Atmos session on Linux (`suggest`'s `screenshot`). */
 /** rev/record: the screen recorder (linux/programs/atmos-record), in the Atmos session on Linux, as rev/screenshot is. */
@@ -179,7 +186,6 @@ export const SETTINGS_PAGES = Object.freeze([
   { id: 'desktop', label: 'Desktop', about: 'The taskbar, the clipboard, the screen' },
   { id: 'system', label: 'System', about: 'Wi-Fi, Bluetooth, sound, power, default apps, storage and this PC' },
   { id: 'keyboard', label: 'Keyboard & Mouse', about: 'Layout, shortcuts, mouse and cursor' },
-  { id: 'files', label: 'Files', about: 'Atmos Files' },
   { id: 'extensions', label: 'Extensions' },
 ].map(Object.freeze));
 
@@ -189,7 +195,6 @@ const SETTINGS_ELSEWHERE = Object.freeze([
   { id: 'wiring', label: 'Wiring', note: 'The look is changed where you see it: hold Super and right-click anything on the screen. Settings → Appearance lists what you’ve changed.' },
   // Their names until 28 Oct.
   { id: 'hotkeys', label: 'Hotkeys', note: 'Every shortcut is on Settings → Keyboard.' },
-  { id: 'panels', label: 'Panels', note: 'Atmos Files is on Settings → Files.' },
   { id: 'system', label: 'System', note: 'What’s built in is at the foot of Settings → Extensions.' },
   { id: 'display', label: 'Display', note: 'The screen’s scale is on Settings → Desktop.' },
 ].map(Object.freeze));
@@ -292,7 +297,7 @@ export function commandList(sources = [], { power = false, terminal = false, fil
   const sorted = [...sources].sort((a, b) => a.rank - b.rank || String(a.label).localeCompare(String(b.label)));
   return [
     ...sorted.filter(source => source.rank < CORE_RANK).flatMap(of),
-    ...[...CORE_COMMANDS, ...(audio ? [OUTPUT_COMMAND, VOLUME_COMMAND] : []), ...(scale ? [SCALE_COMMAND] : []), ...(terminal ? [TERMINAL_COMMAND] : []), ...(files ? [FILES_COMMAND, FIND_COMMAND] : []), ...(screenshot ? [SCREENSHOT_COMMAND, RECORD_COMMAND] : []), ...(restack ? [RESTACK_COMMAND, INTRO_COMMAND] : []), ...(power && restack ? [POWER_COMMAND] : []), ...(power ? POWER_COMMANDS : [])].map(command => ({ ...command, source: null, sourceLabel: null, sourceCommunity: false, rank: CORE_RANK })),
+    ...[...CORE_COMMANDS, ...(audio ? [OUTPUT_COMMAND, VOLUME_COMMAND] : []), ...(scale ? [SCALE_COMMAND] : []), ...(terminal ? [TERMINAL_COMMAND] : []), ...(files ? [FILES_COMMAND, FIND_COMMAND] : []), ...(screenshot ? [SCREENSHOT_COMMAND, RECORD_COMMAND] : []), ...(restack ? [ORDER_COMMAND, RESTACK_COMMAND, INTRO_COMMAND] : []), ...(power && restack ? [POWER_COMMAND] : []), ...(power ? POWER_COMMANDS : [])].map(command => ({ ...command, source: null, sourceLabel: null, sourceCommunity: false, rank: CORE_RANK })),
     ...sorted.filter(source => source.rank > CORE_RANK).flatMap(of),
   ];
 }
@@ -551,7 +556,7 @@ export function suggest(text, { panels = [], activePanel = null, pages = SETTING
   // the command knows what opening it means. The panel's icon stays.
   const ownCommandOf = panel => commands.find(item => !item.source && item.label === panel.label) || null;
   // Atmos's own command for a panel (terminal, files, settings) wears the panel's icon, listed at rest or found by
-  // typing all of its name, as it does found by a part (3 Dec 2026: "some icons are different in the launcher").
+  // typing all of its name, as it does found by a part.
   const ownRow = (item, typed = '') => {
     const row = commandRow(item, typed);
     const panel = !item.source && panels.find(each => each.label === item.label);
@@ -569,13 +574,18 @@ export function suggest(text, { panels = [], activePanel = null, pages = SETTING
   const answer = sumAnswer(text);
   if (answer) return railed([{ title: answer.shown, glyph: 'equal', action: 'Copy', enter: runs('copy', answer.copy), tab: null, loose: true }]);
   if (parsed.typingName) {
-    // Nothing typed: Atmos's own few (2 Dec 2026: "it makes more sense than the apps you have installed"), a rail of
+    // Nothing typed: Atmos's own few, a rail of
     // icons, the computer's own last; typing finds the rest, apps among them. "rev/" or "/" alone: every command, by
     // what's showing (the panel the bar is for first), each extension's under its name. Switching to a panel is what
     // the apps are, so it's found by typing and not listed.
     if (!parsed.name) {
       if (panels.length && !String(text || '').trim()) {
-        const first = AT_REST.map(name => commands.find(item => !item.source && item.name === name)).filter(Boolean).map(item => ownRow(item));
+        const first = AT_REST.map(name => {
+          const item = commands.find(each => !each.source && each.name === name);
+          if (item) return ownRow(item);
+          const panel = panels.find(each => each.id === name);
+          return panel ? panelRow(panel, activePanel) : null;
+        }).filter(Boolean);
         if (first.length) return railed(first);
       }
       return result(grouped(commands.filter(item => item.source || !(panels.length && item.name === 'switch') && !panels.some(panel => panel.label === item.label))));
@@ -591,7 +601,7 @@ export function suggest(text, { panels = [], activePanel = null, pages = SETTING
     const found = matchCommands(parsed.name, commands);
     const isNamed = item => item.name === parsed.name || !!item.aliases?.includes(parsed.name);
     const named = parsed.name.length >= 2;
-    // An app from its first letter (25 Dec: "if you type t in the launcher, terminal goes 2nd and theme comes first").
+    // An app from its first letter.
     const panelHits = named ? targetMatches(parsed.name, panels)
       : { starts: panels.filter(panel => lower(panel.label).startsWith(parsed.name)), wordStarts: [] };
     const pageHits = named ? targetMatches(parsed.name, pages) : { starts: [], wordStarts: [] };
@@ -614,7 +624,7 @@ export function suggest(text, { panels = [], activePanel = null, pages = SETTING
       ...appRows.slice(appHits.starts.length),
       ...said.map(item => ({ ...commandRow(item), loose: true })),
     ]);
-    return railed(rows); // none: nothing shown (25 Dec: "just show nothing")
+    return railed(rows); // none: nothing shown
   }
   const { command, args } = parsed;
   if (!command) {
@@ -665,6 +675,14 @@ export function suggest(text, { panels = [], activePanel = null, pages = SETTING
     }));
     return result(found.length ? found : [{ note: 'Screenshot takes region, window or screen.' }]);
   }
+  if (command.name === 'order') {
+    const typed = args.trim().toLowerCase();
+    const found = ORDER_CHOICES.filter(choice => choice.id.startsWith(typed)).map(choice => ({
+      title: choice.label, sub: choice.about, glyph: ORDER_COMMAND.glyph, action: choice.id === 'undo' ? 'Undo' : 'Order',
+      enter: runs('order', choice.id === 'undo' ? 'undo' : null), tab: completes(`order ${choice.id}`),
+    }));
+    return result(found.length ? found : [{ note: 'Order takes undo, or nothing.' }]);
+  }
   if (command.name === 'terminal') {
     const rows = [
       { title: 'Terminal', glyph: 'terminal', action: 'Open', enter: runs('terminal'), tab: completes('terminal '), id: '' },
@@ -676,7 +694,7 @@ export function suggest(text, { panels = [], activePanel = null, pages = SETTING
     const query = args.trim();
     if (!query) return result([{ note: 'Type part of a file\u2019s name (words in any order; "a phrase", -not, *.png, ext:, type:, size:>10mb, modified:<7d, in:, project:).' }]);
     const answer = found?.query === query ? found : null;
-    if (found?.error === 'ENOINDEX') return result([{ note: 'Turn on Index my files (Atmos Files \u2192 \u22ef menu) to find files by name here.' }]);
+    if (found?.error === 'ENOINDEX') return result([{ note: 'Turn on Index my files (Atmos Files \u2192 your drive) to find files by name here.' }]);
     if (!answer) return result(found?.rows?.length ? found.rows.map(row => ({ ...row, stale: true })) : [{ note: 'Searching\u2026' }]);
     if (answer.error) return result([{ note: 'That isn\u2019t a search Atmos can run.' }]);
     return result(findAnswer(query, answer));

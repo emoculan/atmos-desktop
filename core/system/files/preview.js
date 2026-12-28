@@ -15,6 +15,8 @@
  *   anything  its details (what Properties says)
  *   several   how many, and their size together
  *
+ * Under a picture, a video or a song (or several of one kind): what it can become (convert.js).
+ *
  * Every name is put in as text, never as markup. What it asked for and no
  * longer shows is dropped (a newer choice wins).
  */
@@ -23,6 +25,7 @@ import * as M from './model.js';
 import { openText } from './text.js';
 import { createWaveform } from './waveform.js';
 import { createCleanup } from './cleanup.js';
+import { createConvert } from './convert.js';
 import { t, tc, errorText as localizedError } from './i18n.js';
 
 const errorText = code => localizedError(code, M.errorText(code));
@@ -63,8 +66,9 @@ export function createPreview({ api, host, ask, onResize = () => {}, onEscape = 
   let keep = 0;          // a video's token kept alive
   let sung = null;       // the song shown: songLook's
   let cleanup = null;    // the drive shown: cleanup.js
+  let convert = null;    // what's shown, into something else: convert.js
 
-  const setWidth = px => { host.style.setProperty('--files-preview-width', `${Math.round(px)}px`); };
+  const setWidth = px => { host.closest('.files-main').style.setProperty('--files-preview-width', `${Math.round(px)}px`); };
   setWidth(width);
 
   // Its left edge dragged: the panel wider or narrower (the list keeps at least 320 px).
@@ -93,6 +97,7 @@ export function createPreview({ api, host, ask, onResize = () => {}, onEscape = 
     if (had) { had.close(); song?.onShown(); }
     cleanup?.close();
     cleanup = null;
+    convert = null;
     for (const element of body.querySelectorAll('video')) { element.pause(); element.removeAttribute('src'); element.load(); }
     text?.gone();
     text = null;
@@ -153,6 +158,7 @@ export function createPreview({ api, host, ask, onResize = () => {}, onEscape = 
     if (!(subject.kind === 'audio' && sung)) clear();
     head(subject);
     const still = () => mine === turn && open;
+    const conversion = () => (subject.convert ? [(convert = createConvert({ ...subject.convert, onEscape })).element] : []);
     switch (subject.kind) {
       case 'none':
         body.append(note('Choose a file to see it here'));
@@ -162,7 +168,7 @@ export function createPreview({ api, host, ask, onResize = () => {}, onEscape = 
         body.append(cleanup.element);
         return;
       case 'many':
-        body.append(note(t('{count} chosen', { count: countLabel(subject.count) }), 'files-preview-big'), facts([['Size together', subject.size]]));
+        body.append(note(t('{count} chosen', { count: countLabel(subject.count) }), 'files-preview-big'), facts([['Size together', subject.size]]), ...conversion());
         return;
       case 'text': {
         let read;
@@ -189,6 +195,7 @@ export function createPreview({ api, host, ask, onResize = () => {}, onEscape = 
         if (!still()) return;
         body.classList.add('files-preview-media');
         const element = document.createElement(media.kind === 'video' ? 'video' : 'img');
+        const sized = (width, height) => { if (width && height) subEl.textContent = [subject.sub, `${width} × ${height}`].filter(Boolean).join(' · '); convert?.setOwn({ width, height }); };
         element.className = 'files-preview-picture';
         element.src = media.url;
         if (media.kind === 'video') {
@@ -199,13 +206,14 @@ export function createPreview({ api, host, ask, onResize = () => {}, onEscape = 
           // Its token kept while it's shown (a film can sit paused a long time).
           const token = media.url.split('/').pop();
           keep = setInterval(() => { api.mediaKeep([token]).catch(() => {}); }, KEEP_MS);
+          element.addEventListener('loadedmetadata', () => { if (still()) sized(element.videoWidth, element.videoHeight); }, { once: true });
         } else {
           element.alt = '';
           element.draggable = false;
-          element.addEventListener('load', () => { if (still()) subEl.textContent = [subject.sub, `${element.naturalWidth} × ${element.naturalHeight}`].filter(Boolean).join(' · '); }, { once: true });
+          element.addEventListener('load', () => { if (still()) sized(element.naturalWidth, element.naturalHeight); }, { once: true });
         }
         element.addEventListener('error', () => { if (still()) element.replaceWith(note('It couldn’t be shown')); }, { once: true });
-        body.append(element, facts(subject.rows || []));
+        body.append(element, ...conversion(), facts(subject.rows || []));
         return;
       }
       case 'audio': {
@@ -216,7 +224,7 @@ export function createPreview({ api, host, ask, onResize = () => {}, onEscape = 
         if (!still()) return;
         clear();
         sung = songLook(subject, tags, cover, shape);
-        body.append(sung.element);
+        body.append(sung.element, ...conversion());
         song?.onShown();
         return;
       }
@@ -295,6 +303,8 @@ export function createPreview({ api, host, ask, onResize = () => {}, onEscape = 
     showsSong: path => !!sung && M.samePath(sung.path, path),
     /** Shown again from the disk (it changed): the same subject asked again. */
     forget() { shownKey = null; },
+    /** The drive's switches again: one of them changed. */
+    drawSwitches() { cleanup?.drawSwitches(); },
     focus() { (body.querySelector('.files-md:not([hidden])') || body.querySelector('textarea'))?.focus({ preventScroll: true }); },
   };
 }
