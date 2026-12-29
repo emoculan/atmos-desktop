@@ -167,6 +167,8 @@ contextBridge.exposeInMainWorld('atmosCore', {
       ipcRenderer.on('panel-window:chrome', listener);
       return () => ipcRenderer.removeListener('panel-window:chrome', listener);
     },
+    // Minimised (true), or back.
+    onAway: callback => { ipcRenderer.on('panel-window:away', (_event, away) => callback(away === true)); },
     onNewTab: callback => {
       const listener = () => callback();
       ipcRenderer.on('panel-window:new-tab', listener);
@@ -182,7 +184,6 @@ contextBridge.exposeInMainWorld('atmosCore', {
   openAgain: () => ipcRenderer.invoke('session:open-again'),
   // An update waiting for a log-out: the rules Hyprland runs aren't this Atmos's (hyprland-lua-check.cjs). Why, or null.
   updatePending: () => ipcRenderer.invoke('session:update-pending'),
-  installPackage: () => ipcRenderer.invoke('session:install-package'),
   // The command bar's window (js/shell/bar.js): away once a flash has been shown.
   commandBarWindow: {
     hide: () => ipcRenderer.invoke('bar:hide'),
@@ -210,16 +211,6 @@ contextBridge.exposeInMainWorld('atmosCore', {
     drawn: token => ipcRenderer.invoke('snip:drawn', Number(token)),
     pick: (token, rect) => ipcRenderer.invoke('snip:pick', Number(token), rect && typeof rect === 'object'
       ? { x: Number(rect.x), y: Number(rect.y), width: Number(rect.width), height: Number(rect.height) } : null),
-  },
-  // A notification's card (js/shell/notification.js): one to show, or away. What its page says of it: 'card' (drawn, its size), 'hover' or 'leave' (the pointer).
-  notificationCard: {
-    ready: () => ipcRenderer.invoke('notification:ready'),
-    onMessage: callback => {
-      const listener = (_event, message) => callback(message);
-      ipcRenderer.on('notification:message', listener);
-      return () => ipcRenderer.removeListener('notification:message', listener);
-    },
-    tell: (id, what, width, height) => ipcRenderer.invoke('notification:card', Number(id), String(what), Number(width) || 0, Number(height) || 0),
   },
   // The Ctrl+Alt+Delete screen (js/shell/leave.js): its page listening, what was chosen ({ ok, error }), or none of it.
   leave: {
@@ -305,6 +296,8 @@ contextBridge.exposeInMainWorld('atmosCore', {
     // A shell window as it starts: what the desktop last said.
     state: () => ipcRenderer.invoke('shell:state'),
   },
+  /** Whether this page plays sound, as it changes: its frames aren't put to sleep then. */
+  onSound: fn => { ipcRenderer.on('page:sound', (_event, on) => fn(on === true)); },
   // The shell's taskbar window: the pointer at its edge (auto-hide), a popover's height; your order of
   // the apps (taskbar-apps.cjs: by their keys, 'panel:<id>' or 'class:<class>').
   taskbar: {
@@ -315,6 +308,7 @@ contextBridge.exposeInMainWorld('atmosCore', {
     // The slots by its right end (taskbar-slots.cjs): the ones drawn, in order (changes: shellLink's 'slots'); their
     // order and places after a drag; all there are, and one turned on or off (Settings); what an extension's shows.
     slots: () => ipcRenderer.invoke('taskbar:slots'),
+    dismissNotice: () => ipcRenderer.invoke('taskbar:dismiss-notice'),
     clickSlot: key => ipcRenderer.invoke('taskbar:slot-click', String(key)),
     onSlotClick: fn => { ipcRenderer.on('taskbar:slot-clicked', (_event, key) => fn(key)); },
     arrangeSlots: (keys, places) => ipcRenderer.invoke('taskbar:arrange-slots', Array.isArray(keys) ? keys.map(String) : [],
@@ -601,7 +595,6 @@ contextBridge.exposeInMainWorld('atmosCore', {
       setIndex: change => call('files:set-index', {
         ...(typeof change?.on === 'boolean' ? { on: change.on } : {}),
         ...(typeof change?.includeRepos === 'boolean' ? { includeRepos: change.includeRepos } : {}),
-        ...(typeof change?.fts === 'boolean' ? { fts: change.fts } : {}),
         ...(typeof change?.hidden === 'boolean' ? { hidden: change.hidden } : {}),
       }),
       indexStatus: () => call('files:index-status'),
@@ -682,9 +675,9 @@ contextBridge.exposeInMainWorld('atmosCore', {
     state: () => ipcRenderer.invoke('notifications:state'),
     setEnabled: on => ipcRenderer.invoke('notifications:set-enabled', on === true),
     setSound: on => ipcRenderer.invoke('notifications:set-sound', on === true),
+    tryOne: () => ipcRenderer.invoke('notifications:try'),
   },
   notificationListening: (kind, id, listening) => ipcRenderer.send('extensions:notification-listening', kind, id, listening === true),
-  clickExtensionNotification: id => ipcRenderer.invoke('extensions:notification-click', id),
   openExtensionLink: (kind, id, url, info) => ipcRenderer.invoke('extensions:open-link', kind, id, url, info),
   // atmos.files.save (SDK 1.10): Atmos's save dialog for a frame, then its bytes for the file chosen.
   saveExtensionFile: (kind, id, options, info) => ipcRenderer.invoke('extensions:save-file', kind, id, options, info),
@@ -714,11 +707,6 @@ contextBridge.exposeInMainWorld('atmosCore', {
     const listener = (_event, refs, info) => callback(refs, { reason: ['removed', 'forgot'].includes(info?.reason) ? info.reason : 'approval' });
     ipcRenderer.on('extensions:stopped', listener);
     return () => ipcRenderer.removeListener('extensions:stopped', listener);
-  },
-  onExtensionNotification: callback => {
-    const listener = (_event, message) => callback(message);
-    ipcRenderer.on('extensions:notification', listener);
-    return () => ipcRenderer.removeListener('extensions:notification', listener);
   },
   onExtensionNotificationClick: callback => {
     const listener = (_event, kind, id, tag) => callback(kind, id, tag);
@@ -780,12 +768,7 @@ contextBridge.exposeInMainWorld('atmosCore', {
     takeDataCleanup: ()                    => ipcRenderer.invoke('extensions:take-data-cleanup'),
     frameFailed:   (kind, id, reason)      => ipcRenderer.invoke('extensions:frame-failed', kind, id, reason),
     upgradeDownloaded: ()                  => ipcRenderer.invoke('extensions:upgrade-is-downloaded'),
-    openAtmosDownload: ()                  => ipcRenderer.invoke('extensions:open-atmos-download'),
-    // Atmos updating itself: download (automatic updates off), install now
-    // (Atmos quits and starts again), and the setting.
-    downloadAtmosUpdate: ()                => ipcRenderer.invoke('extensions:atmos-update-download'),
-    installAtmosUpdate: ()                 => ipcRenderer.invoke('extensions:atmos-update-install'),
-    setAtmosAutoUpdate: on                 => ipcRenderer.invoke('extensions:atmos-update-auto', on === true),
+    updateAtmos: ()                        => ipcRenderer.invoke('extensions:update-atmos'),
     // Atmos asks for Settings → Extensions (a reminder about an update was clicked).
     onShowManager: callback => {
       const listener = () => callback();

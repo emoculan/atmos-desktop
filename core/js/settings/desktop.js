@@ -138,8 +138,8 @@ export async function renderDesktopSession(host) {
     <section class="sa-section">
       <div class="sa-heading">Notifications</div>
       <div class="sa-card">
-      <div class="sa-row sm-notify-on" title="A card in the corner when an app or extension has something to tell you. Off, they show nothing."><span class="sa-label">Show notifications</span>
-        <span class="sa-control">${toggleHtml(true, 'Show notifications')}</span></div>
+      <div class="sa-row sm-notify-on" title="On the taskbar, when an app or extension has something to tell you. Click it to read it and again to open it, right-click it away, drag it where you like. Off, they show nothing."><span class="sa-label">Show notifications</span>
+        <span class="sa-control"><button type="button" class="sa-btn sm-notify-try" title="Show one, to see where they go and drag it where you like">Try it</button>${toggleHtml(true, 'Show notifications')}</span></div>
       <div class="sa-row sm-notify-sound" title="Two soft notes with each notification, unless it asks to be silent."><span class="sa-label">Sound</span>
         <span class="sa-control">${toggleHtml(false, 'A sound with each notification')}</span></div>
       </div>
@@ -176,17 +176,21 @@ export async function renderDesktopSession(host) {
   // Notifications (extension-preferences.cjs): on unless switched off.
   const notificationsApi = window.atmosCore?.notifications;
   const notifyToggle = host.querySelector('.sm-notify-on input');
+  const tryButton = host.querySelector('.sm-notify-try');
   const soundToggle = host.querySelector('.sm-notify-sound input');
   void notificationsApi?.state().then(state => {
     if (!notifyToggle || !here()) return;
     notifyToggle.checked = state?.enabled !== false;
     soundToggle.checked = state?.sound === true;
+    tryButton.disabled = !notifyToggle.checked;
   }, () => {});
+  tryButton?.addEventListener('click', () => void notificationsApi?.tryOne());
   notifyToggle?.addEventListener('change', async () => {
     notifyToggle.disabled = true;
     const result = await notificationsApi?.setEnabled(notifyToggle.checked).catch(() => null);
     if (!result?.ok) notifyToggle.checked = !notifyToggle.checked;
     notifyToggle.disabled = false;
+    tryButton.disabled = !notifyToggle.checked;
   });
   soundToggle?.addEventListener('change', async () => {
     soundToggle.disabled = true;
@@ -244,16 +248,8 @@ export async function renderDesktopSession(host) {
   void Promise.all([window.atmosCore?.updatePending?.().catch(() => null), window.atmosCore?.shellFellBack?.()]).then(([pending, why]) => {
     const restart = host?.querySelector('.sm-display-shell-restart');
     if (pending && restart) {
-      if (pending.package) {
-        // A button of its own: the one drawn restarts Atmos, which wouldn't help.
-        restart.querySelector('.sa-label').textContent = 'Install the new window manager to finish updating, then log out and back in.';
-        const button = Object.assign(document.createElement('button'), { type: 'button', className: 'sa-btn', textContent: 'Update' });
-        button.addEventListener('click', () => void window.atmosCore?.installPackage?.());
-        restart.querySelector('.sa-control').replaceChildren(button);
-      } else {
-        restart.querySelector('.sa-label').textContent = `Log out to finish updating (${pending.why}).`;
-        restart.querySelector('.sa-control').hidden = true;
-      }
+      restart.querySelector('.sa-label').textContent = `Log out to finish updating (${pending.why}).`;
+      restart.querySelector('.sa-control').hidden = true;
       restart.hidden = false;
       return;
     }

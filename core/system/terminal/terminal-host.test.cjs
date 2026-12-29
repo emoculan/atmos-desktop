@@ -4,19 +4,14 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { MAX_SESSIONS, MAX_WRITE, terminalEnv, loginShell, localPathOf, createTerminalHost } = require('./terminal-host.cjs');
 
-test('a shell\'s environment: the AppImage\'s taken out, the terminal\'s put in', () => {
+test('a shell\'s environment: what\'s Atmos\'s alone taken out, the terminal\'s put in', () => {
   const env = terminalEnv({
-    APPDIR: '/tmp/.mount_Atmos.x', APPIMAGE: '/home/r/.local/share/atmos/Atmos.AppImage', ARGV0: 'x', OWD: '/home/r',
-    PATH: '/tmp/.mount_Atmos.x:/tmp/.mount_Atmos.x/usr/sbin:/usr/local/bin:/usr/bin',
-    LD_LIBRARY_PATH: '/tmp/.mount_Atmos.x/usr/lib',
-    XDG_DATA_DIRS: '/tmp/.mount_Atmos.x/usr/share/::/usr/share/gnome:/usr/local/share/:/usr/share/',
+    PATH: '/usr/local/bin:/usr/bin',
     ATMOS_SESSION: '1', ELECTRON_RUN_AS_NODE: '1', ELECTRON_OZONE_PLATFORM_HINT: 'wayland', CHROME_DESKTOP: 'atmos.desktop',
     HOME: '/home/r', SHELL: '/bin/bash', WAYLAND_DISPLAY: 'wayland-1', TERM: 'dumb',
   }, { version: '0.24.0' });
   assert.equal(env.PATH, '/usr/local/bin:/usr/bin');
-  assert.equal('LD_LIBRARY_PATH' in env, false, 'only the AppImage\'s: gone');
-  assert.equal(env.XDG_DATA_DIRS, '/usr/share/gnome:/usr/local/share/:/usr/share/');
-  for (const key of ['APPDIR', 'APPIMAGE', 'ARGV0', 'OWD', 'ATMOS_SESSION', 'ELECTRON_RUN_AS_NODE', 'ELECTRON_OZONE_PLATFORM_HINT', 'CHROME_DESKTOP']) {
+  for (const key of ['ATMOS_SESSION', 'ELECTRON_RUN_AS_NODE', 'ELECTRON_OZONE_PLATFORM_HINT', 'CHROME_DESKTOP']) {
     assert.equal(key in env, false, key);
   }
   assert.equal(env.HOME, '/home/r');
@@ -25,8 +20,6 @@ test('a shell\'s environment: the AppImage\'s taken out, the terminal\'s put in'
   assert.equal(env.COLORTERM, 'truecolor');
   assert.equal(env.TERM_PROGRAM, 'Atmos');
   assert.equal(env.TERM_PROGRAM_VERSION, '0.24.0');
-  // Not from an AppImage (from source): the lists as they are.
-  assert.equal(terminalEnv({ PATH: '/a:/b', LD_LIBRARY_PATH: '/x' }).LD_LIBRARY_PATH, '/x');
 });
 
 test('the login shell', () => {
@@ -67,7 +60,7 @@ test('a shell: a login shell in the home folder, its output gathered, its end sa
   const { host, ptys, page, runTimers } = harness();
   const atmos = page(1);
   assert.deepEqual(host.open(atmos, { cols: 120, rows: 40 }), { id: 1, shell: '/bin/bash' });
-  assert.deepEqual(ptys[0].args, ['-l']);
+  assert.deepEqual([ptys[0].args.at(3), ptys[0].args.at(-1)], ['/bin/bash', '-l']);
   assert.equal(ptys[0].options.cwd, '/home/r');
   assert.deepEqual([ptys[0].options.cols, ptys[0].options.rows], [120, 40]);
   ptys[0].data('hel');
@@ -148,6 +141,17 @@ test('a real shell through node-pty: typed in, answered, ended', { skip: process
   const output = events.filter(([channel]) => channel === 'terminal:data').map(([, data]) => data).join('');
   assert.match(output, new RegExp(`term=xterm-256color dir=${os.homedir()}`));
   assert.deepEqual(events.at(-1), ['terminal:exit', 7]);
+});
+
+test('a shell holds none of the files Atmos has open, only its terminal', { skip: process.platform !== 'linux' }, () => {
+  // An Atmos holding two files that a program it starts would be given (bash's `exec 23<`: open across an exec).
+  const script = `
+    const { createTerminalHost } = require(${JSON.stringify(require.resolve('./terminal-host.cjs'))});
+    const host = createTerminalHost({ spawn: require(${JSON.stringify(require.resolve('node-pty'))}).spawn, shell: '/bin/bash', cwd: '/', env: { PATH: '/usr/bin' } });
+    const page = { key: 1, send: (channel, id, value) => (channel === 'terminal:exit' ? process.exit(value) : null) };
+    host.write(page, host.open(page).id, 'exit $(ls -l /proc/$$/fd | grep -c /etc/hostname)\\r');`;
+  const result = require('child_process').spawnSync('/bin/bash', ['-c', 'exec 23</etc/hostname 140</etc/hostname; exec "$0" -e "$1"', process.execPath, script], { encoding: 'utf8', timeout: 15000 });
+  assert.equal(result.status, 0, `${result.status} of them open in the shell; ${result.stderr}`);
 });
 
 test('flow control: past what the page hasn\'t drawn the shell waits; acked, it goes on; only its own page acks', () => {

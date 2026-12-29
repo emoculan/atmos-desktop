@@ -1,7 +1,9 @@
 // Started without DISPLAY (linux/programs/atmos-run: so Chromium's GPU process doesn't wake XWayland), given back here
 // for the apps, terminals and tools Atmos launches.
 if (process.env.ATMOS_DISPLAY) { process.env.DISPLAY = process.env.ATMOS_DISPLAY; delete process.env.ATMOS_DISPLAY; }
-const { app, BrowserWindow, ipcMain, dialog, Menu, shell, screen, protocol, session, net, webContents, WebContentsView, nativeImage, utilityProcess, powerMonitor, nativeTheme, systemPreferences, safeStorage, clipboard, ClipboardItem } = require('electron');
+// Nothing Atmos starts holds the files it has open: before anything takes child_process's spawn.
+require('./system/clean-start.cjs').startProgramsClean();
+const { app, BrowserWindow, ipcMain, dialog, Menu, shell, screen, protocol, session, net, webContents, WebContentsView, nativeImage, utilityProcess, nativeTheme, systemPreferences, safeStorage, clipboard, ClipboardItem } = require('electron');
 const fs   = require('fs');
 const path = require('path');
 
@@ -11,7 +13,6 @@ const { createExtensionCatalog } = require('./js/core/extension-catalog.cjs');
 const { createExtensionTrust } = require('./js/core/extension-trust.cjs');
 const links = require('./js/core/extension-links.cjs');
 const { resolveDependencies, dependentsOf, refOf } = require('./js/core/extension-dependencies.cjs');
-const { createAtmosUpdater } = require('./js/core/atmos-update.cjs');
 const { POWER_ACTIONS, runPower } = require('./js/core/power.cjs');
 const { controlPath, listenForControl, stampFile, fileReplaced, openFolderOf, installFileOf, snapLayoutsOf, atmosCommandOf, writeReply } = require('./js/core/session-control.cjs');
 const { terminalEnv, loginShell, localPathOf, createTerminalHost } = require('./system/terminal/terminal-host.cjs');
@@ -79,7 +80,7 @@ let _extensionPreferences = null;
 let _startupDisabled = { plugin: new Set(), service: new Set() };
 
 // Chromium's sandbox (chromium-sandbox.cjs): read from the command line
-// Chromium runs with. Off (--no-sandbox, which the AppImage's launcher adds
+// Chromium runs with. Off (--no-sandbox, which atmos-run adds
 // where user namespaces are off), Atmos still starts, as it's the whole
 // desktop on Linux, but opens no web pages (the web host's refuseWeb), and
 // says why: at the top of Settings, under the version, and once in the log.
@@ -128,8 +129,7 @@ protocol.registerSchemesAsPrivileged([
     // atmos-app:// serves the app shell itself (index.html + js/ + css/ +
     // assets/) instead of loading it over file://. This gives the
     // renderer one origin for good: over file://, Chromium keeps localStorage and
-    // IndexedDB by the path of the file, which an AppImage has a new one of at
-    // each start. `standard: true` is required so
+    // IndexedDB by the path of the file. `standard: true` is required so
     // relative paths in index.html (script src="js/...", href="css/...")
     // resolve the normal way instead of erroring.
     // codeCache: Chromium keeps compiled scripts only for http(s) unless a
@@ -362,8 +362,12 @@ function createWindow() {
       else if (command === 'square') void _windows?.resync();
       // Super+V: clipboard history, opened or closed (with the shell's windows only: it's drawn in one).
       else if (command === 'clipboard') _toggleClipboard();
+      // Super+O: Order Windows, or back as they were.
+      else if (command === 'order') _order.toggle().catch(error => console.warn('[order]', error.message));
       // Ctrl+Alt+Delete: lock, sleep, restart, shut down or log out.
       else if (command === 'leave') void _openLeave();
+      // Alt+F4 on the desktop: the same screen, Shut down lit.
+      else if (command === 'leave-shutdown') { if (_shell) void _openLeave('shutdown'); }
       else if (command === 'launcher') {
         // Super tapped alone: the command bar, over whatever has the
         // keyboard (a pop-up window gives it back to Atmos first). With the
@@ -569,7 +573,8 @@ const _installs = createExtensionInstalls({
   page: _page, ROLE, mustActFor: _mustActFor, manager: _manager, extensionAsks: () => _extensionAsks, extensionData: () => _extensionData, devFolders: () => _devFolders,
   refusedForSandbox: _refusedForSandbox, communityRefusal: _communityRefusal, webRefusal: _webRefusal,
   settingsParent: _settingsParent, choose: _choose, freshPanelIcons: entry => _panels.freshIcons(entry),
-  updater: () => _updater, quitToInstall: _quitToInstall, atmosDownloadUrl: _atmosDownloadUrl,
+  // The installer the package carries, not the website's: an update trusts Atmos's key alone.
+  updateAtmos: () => _runInTerminal('bash /usr/lib/atmos/install.sh'),
 });
 /** Settings and the footer icon told what's installed, waiting and wrong. */
 function _broadcastManager(status) { return _installs.broadcastManager(status); }
@@ -582,7 +587,7 @@ const _extensionAsks = createExtensionAsks({
   catalog: _catalog, trust: () => _trust, isActive: _isActive, entryOf: _entryOf, web: () => _web, openExternally: _openExternally,
   desktopWindow: _desktopWindow, surfaceWindows: () => _surfaceWindows, surfacePress: () => _surfacePress,
   dialogOwner: _dialogOwner, showOpen: _showOpen, askingExtension: _askingExtension, shownName: _shownName,
-  presentNotification: _presentNotification, dismissNotification: _dismissNotification, notificationsBusy: () => _snipping || !!_shot, appNotifications: () => _appNotifications, extensionPreferences: () => _extensionPreferences,
+  presentNotification: _presentNotification, dismissNotification: _dismissNotification, appNotifications: () => _appNotifications, extensionPreferences: () => _extensionPreferences,
 });
 const _devFolderStore = createDeveloperFolderStore({ file: path.join(app.getPath('userData'), 'extension-developer-folders.json') });
 const _devFolders = createDeveloperFolders({
@@ -593,52 +598,9 @@ const _devFolders = createDeveloperFolders({
   store: _devFolderStore, stopDeveloperNow: _running.stopDeveloperNow,
 });
 
-// ── Atmos updating itself (atmos-update.cjs) ─────────────────────────────
+// ── Starting, and starting again ─────────────────────────────────────────
 
-let _sessionEnding = false;     // the computer is shutting down: install nothing on the way out
-let _installOnQuit = false;     // "Restart to update": install as Atmos quits, and start it again
-let _relaunching = false;       // Atmos restarts itself (exit 75): install nothing on the way out
 let _started = false;           // the window is up (a second instance quits before it)
-
-/**
- * Unpackaged, --update-test-install=<file> (end-to-end runs): what an update
- * would have started is written to <file> instead (a relaunch from the
- * AppImage put in place).
- */
-function _updateTestFile() {
-  if (app.isPackaged) return null;
-  const flag = process.argv.find(arg => arg.startsWith('--update-test-install='));
-  return flag ? path.resolve(flag.slice('--update-test-install='.length)) : null;
-}
-
-/**
- * Unpackaged, for the end-to-end runs: --update-test-appimage=<file> is the
- * AppImage an update replaces (a relaunch from it is written to the
- * --update-test-install record instead).
- */
-function _updateTestFlag(name) {
-  if (app.isPackaged) return null;
-  const flag = process.argv.find(arg => arg.startsWith(`--${name}=`));
-  return flag ? flag.slice(name.length + 3) : null;
-}
-
-/**
- * The AppImage this copy runs from, when it can replace it: the AppImage
- * runtime names its file in APPIMAGE, and Atmos must be able to write
- * both the file and its folder (an AppImage put in /opt by root is
- * updated the way it was installed, not by Atmos).
- */
-function _appImageFile() {
-  const file = process.env.APPIMAGE;
-  if (!app.isPackaged || !file || !path.isAbsolute(file)) return null;
-  try {
-    fs.accessSync(file, fs.constants.W_OK);
-    fs.accessSync(path.dirname(file), fs.constants.W_OK);
-    return fs.statSync(file).isFile() ? file : null;
-  } catch {
-    return null;
-  }
-}
 
 // In the Atmos session on Linux (linux/programs/atmos-run sets ATMOS_SESSION=1) the
 // session starts Atmos again when it exits with this code; quitting with 0
@@ -659,16 +621,15 @@ let _shellFellBack = null; // why, when this start gave way
 const _openApps = createOpenApps({ dir: controlPath() ? path.dirname(controlPath()) : null, after: process.env.ATMOS_CAME_BACK });
 delete process.env.ATMOS_CAME_BACK;
 // The rules Hyprland runs this login and this Atmos disagree (an update
-// installed since you logged in, or an AppImage updated without its package:
-// hyprland-lua-check.cjs): { why, package }, or null. Then
-// Atmos keeps to its one window, which needs nothing of the rules, and asks
-// you to log out, or to install the package, to finish updating.
+// installed since you logged in: hyprland-lua-check.cjs): { why }, or null.
+// Then Atmos keeps to its one window, which needs nothing of the rules, and
+// asks you to log out to finish updating.
 let _updatePending = null;
 async function _checkHyprlandLua() {
   if (!process.env.HYPRLAND_INSTANCE_SIGNATURE) return null;
   const answer = await _runProgram(HYPRCTL, ['eval', hyprLua.luaReport()]);
   const verdict = checkLuaReport(readLuaReport(`${answer.stdout}\n${answer.stderr}`));
-  return verdict.ok ? null : { why: verdict.why, package: verdict.package === true };
+  return verdict.ok ? null : { why: verdict.why };
 }
 function _readShellMode() {
   if (!process.env.HYPRLAND_INSTANCE_SIGNATURE) return false;
@@ -678,77 +639,17 @@ function _readShellMode() {
   catch { return true; }
 }
 let _sessionRestart = false;
-// The AppImage this Atmos started from, as it was then: a newer one put in
-// its place since (dev-install.sh) makes a reload start it (_reloadAtmos).
-const _startedFrom = stampFile(process.env.APPIMAGE);
+// This Atmos as it was when it started: a newer one installed in its place
+// since makes a reload start it (_reloadAtmos). From source, a reload is a reload.
+const _installed = () => (app.isPackaged ? stampFile(__filename) : null);
+const _startedFrom = _installed();
 
 /**
  * Start Atmos again once it has quit, left to the session: Atmos exits with
- * SESSION_RESTART_CODE and atmos-run starts its AppImage again (a new one
- * just put in its place, too).
+ * SESSION_RESTART_CODE and atmos-run starts it again (a new one just
+ * installed, too).
  */
 function _relaunchAtmos() { _sessionRestart = true; }
-
-/**
- * How this copy of Atmos is installed, for updating itself: an AppImage it
- * can replace. Null when it can't update itself: running from source, an
- * AppImage it can't write, a folder build.
- */
-function _updateInstall() {
-  if (!app.isPackaged) {
-    const appImage = _updateTestFlag('update-test-appimage');
-    return appImage ? { appImage: path.resolve(appImage) } : null;
-  }
-  const appImage = _appImageFile();
-  return appImage ? { appImage } : null;
-}
-
-/** Where a new AppImage is downloaded (not "atmos-updater", which is electron-builder's own). */
-function _updateDownloadDir() {
-  return path.join(app.getPath('userData'), 'atmos-updates');
-}
-
-const _updater = createAtmosUpdater({
-  appVersion: app.getVersion(),
-  stateFile: path.join(app.getPath('userData'), 'atmos-update.json'),
-  downloadDir: _updateDownloadDir(),
-  install: _updateInstall(),
-  download: (url, file, options) => _sources.downloadToFile(url, file, options),
-  // An AppImage replaced for "Restart to update": started again from its file.
-  relaunchFrom: file => {
-    const testFile = _updateTestFile();
-    if (testFile) fs.writeFileSync(testFile, JSON.stringify({ relaunchFrom: file, at: new Date().toISOString() }));
-    else _relaunchAtmos();
-  },
-  onChange: () => { if (_started) _broadcastManager(); },
-});
-
-/**
- * "Restart to update": the downloaded AppImage must still match (said at
- * once if not); Atmos then quits as usual, its pages closing first, and the
- * AppImage is put in place once the windows are gone (will-quit) and Atmos
- * started again from it.
- */
-function _quitToInstall() {
-  _updater.checkReady();
-  _installOnQuit = true;
-  console.log(`[update] quitting to install Atmos ${_updater.state().version}`);
-  setImmediate(() => app.quit());
-}
-
-/**
- * Where "Atmos X is available" sends you: Core's own setting
- * (core/extension-sources.json "download"), never an address from a
- * source's index. Only https.
- */
-function _atmosDownloadUrl() {
-  try {
-    const url = JSON.parse(fs.readFileSync(_BUILT_IN_SOURCES_FILE, 'utf8')).download;
-    return typeof url === 'string' && /^https:\/\//i.test(url) ? url : null;
-  } catch {
-    return null;
-  }
-}
 
 // ── Which window, and who may speak for an extension ─────────────────────────
 /** Atmos's desktop window (role desktop), not whichever window came first. */
@@ -884,22 +785,8 @@ const _lock = createLockMain({
 
 // ── Restarting, and the power commands (power.cjs) ───────────────────────────
 _page.handle('extensions:restart', [ROLE.desktop], () => {
-  // Any restart Atmos makes itself (Restart to apply, the first start's
-  // Install and restart): an Atmos update that would install on quit goes
-  // in now instead, and Atmos starts again from the new AppImage; the
-  // extensions' changes apply then.
-  if (_updater.wouldInstallOnQuit()) {
-    try {
-      _quitToInstall();
-      return;
-    } catch (error) {
-      console.warn('[update] restarting without the update:', error.message);
-    }
-  }
   // quit() (not exit()) closes windows normally, so the renderer's unload
-  // handlers flush pending saves and the window state is written. Nothing
-  // installs on the way out: the restart is this version's.
-  _relaunching = true;
+  // handlers flush pending saves and the window state is written.
   _relaunchAtmos();
   app.quit();
 });
@@ -956,7 +843,7 @@ async function _leaveWallpaper(contents) {
 let _leaveOpening = false;
 const _toLeave = payload => { const contents = _shell?.leave.contents(); if (contents) contents.send('shell:message', 'leave', payload); };
 _page.handle('leave:ready', [ROLE.shell], event => { _leavePages.add(event.sender); return true; });
-async function _openLeave() {
+async function _openLeave(lit = 'lock') {
   // Without the shell's windows there's nowhere to draw it: what the key always did.
   if (!_shell) { void _power('logout'); return; }
   if (_leaveOpening || _shell.leave.shown()) return;
@@ -968,7 +855,7 @@ async function _openLeave() {
       if (!contents || !_leavePages.has(contents) || !_shell.leave.ready()) continue;
       _switcher.cancel();
       const wallpaper = await _leaveWallpaper(contents);
-      if (_shell?.leave.show()) _toLeave({ type: 'show', ...wallpaper });
+      if (_shell?.leave.show()) _toLeave({ type: 'show', lit, ...wallpaper });
       return;
     }
     console.warn('[leave] its window wasn\u2019t ready in 4 s: Ctrl+Alt+Delete again logs out');
@@ -1197,6 +1084,7 @@ _page.handle('windows:list', [ROLE.desktop, ROLE.shell], () => (_windows ? _forP
 const _forPages = createWindowIcons();
 /** The window list to the desktop and shell pages (windows:changed). */
 function _sendWindows(list) {
+  _appNotifications.cameTo(list);
   const shown = _forPages(_withIcons(list), { all: false });
   for (const contents of _roles.contentsOf([ROLE.desktop, ROLE.shell])) contents.send('windows:changed', shown);
 }
@@ -1271,6 +1159,7 @@ const {
   shellCache: _shellCache, toShell: (topic, payload) => _toShell(topic, payload), appCatalog: () => _appCatalog(),
   panelWindowSpecs: _panelWindowSpecs, panelWindowRuns: _panelWindowRuns,
   framedEntries: _framedEntries, filesOf: _filesOf, panelIconOf: _panels.panelIconOf, panelOf: _panels.panelOf, askingExtension: _askingExtension,
+  notifications: () => _extensionAsks.notifications,
 });
 
 // ── The desktop page's own child windows (surface-window.js; step 7) ──────────
@@ -1329,8 +1218,6 @@ _page.handle('session:open-again', [ROLE.desktop], async () => {
 });
 // An update waiting for you to log out (the rules Hyprland runs aren't this Atmos's): why, or null.
 _page.handle('session:update-pending', [ROLE.desktop], () => _updatePending);
-// "Update" there: the installer from the README, run where you see it and type your password. One fixed line.
-_page.handle('session:install-package', [ROLE.desktop], () => !!_updatePending?.package && _runInTerminal('curl -fsSL https://atmos.you/install | bash'));
 // Between the desktop window and the shell's windows, only the messages each
 // side takes (shell-windows.cjs), in their shapes: the desktop tells the
 // shell what to show (Settings' dot, the theme); the shell asks
@@ -1790,7 +1677,7 @@ const _snipOverlay = {
   // Its window made with the first snip of a login, while the screen is being taken, and kept.
   open: () => void _shell?.openSnip(),
   pick: async ({ frame, rects, mode, scale }) => {
-    const contents = await _shellPageReady('snip');
+    const contents = await _snipPageReady();
     if (!contents) return null;
     return new Promise(resolve => {
       if (_snipPick) { clearTimeout(_snipPick.timer); _snipPick.resolve(null); }
@@ -1802,19 +1689,15 @@ const _snipOverlay = {
     });
   },
 };
-const _readyPages = new WeakSet(); // the snip's and the notification's, once they listen
-_page.handle('snip:ready', [ROLE.shell], event => { _readyPages.add(event.sender); return true; });
-_page.handle('notification:ready', [ROLE.shell], event => { _readyPages.add(event.sender); return true; });
+let _snipPage = null; // the snip's page, once it listens
+_page.handle('snip:ready', [ROLE.shell], event => { _snipPage = event.sender; return true; });
 // The picture just taken, above your windows (js/shell/shot.js), or null: { id }. Its page says once it's drawn, looked at, or gone.
 let _shot = null;
-let _snipping = false;        // one being taken: new notifications wait for it, and for its picture
-let _notificationCard = null; // { id }: the notification card on the screen
 async function _showShot(shot) {
   if (!_shell?.openSnip) return false;
-  _extensionAsks.notifications.pause(); // its picture stands where a notification does
   _shot = { id: shot.id };
   _shell.openSnip();
-  const contents = await _shellPageReady('snip');
+  const contents = await _snipPageReady();
   if (_shot?.id !== shot.id) return true; // another snip meanwhile
   if (!contents) { _shot = null; return false; }
   contents.send('snip:shot', shot);
@@ -1825,45 +1708,29 @@ _page.handle('snip:shot', [ROLE.shell], (_event, id, what, width, height) => {
   if (what === 'card') return _shell?.showShot({ width, height }) ?? false;
   if (what === 'view') return _shell?.showSnip() ?? false;
   const hidden = _shell?.hideShot() ?? false;
-  if (what === 'gone') { _shot = null; _extensionAsks.notifications.resume(); }
+  if (what === 'gone') _shot = null;
   return hidden; // 'away': its viewer is coming
 });
-// Notification cards (extensions' atmos.notifications, and other apps'): toast.js's card in a window of its own,
-// above every window (shell-host.cjs notification); where the shell's windows aren't there, the desktop page's card.
-async function _presentNotification(asked) {
-  const notification = { ...asked, sound: !asked.silent && _extensionPreferences?.notificationSound() === true };
-  _notificationCard = { id: notification.id };
-  if (!_shell?.notification) {
-    for (const contents of _roles.contentsOf([ROLE.desktop])) contents.send('extensions:notification', { type: 'show', notification });
-    return;
-  }
-  _shell.notification.open();
-  const contents = await _shellPageReady('notification');
-  if (!contents || _notificationCard?.id !== notification.id) return;
-  contents.send('notification:message', { type: 'show', notification });
+// Notifications (extensions' atmos.notifications, and other apps') are on the taskbar (taskbar-slots.cjs NOTICE): a small
+// picture, its title and whose it is; what it says once you click it. One whose time is up rests there, faint.
+function _presentNotification({ title, from, picture, kind, extensionId, silent, resting, body, read, icon = null }) {
+  const entry = kind && _catalog.find(kind === 'plugin' ? 'plugins' : 'services', extensionId);
+  _taskbarSlots().notify({
+    text: title, sub: read ? body : from, read: read === true, title: [title, from].filter(Boolean).join(' \u00b7 '), dim: resting === true,
+    image: picture, icon: entry ? _panels.panelIconOf(entry, _panels.panelOf(entry)) : icon,
+  });
+  if (silent || resting || read || _extensionPreferences?.notificationSound() !== true) return;
+  for (const contents of _roles.contentsOf([ROLE.shell, ROLE.desktop])) contents.send('shell:message', 'notification-sound', null); // the page with the taskbar plays it
 }
-function _dismissNotification(notification) {
-  if (!_notificationCard || (notification?.id !== undefined && _notificationCard.id !== notification.id)) return;
-  _notificationCard = null;
-  if (_shell?.notification) {
-    _shell.notification.contents()?.send('notification:message', { type: 'dismiss', id: notification.id });
-    _shell.notification.hide();
-  } else {
-    for (const contents of _roles.contentsOf([ROLE.desktop])) contents.send('extensions:notification', { type: 'dismiss', id: notification.id });
-  }
-}
-_page.handle('notification:card', [ROLE.shell], (_event, id, what, width, height) => {
-  if (!_notificationCard || _notificationCard.id !== id) return false;
-  if (what === 'card') return _shell?.notification.show({ width, height }) ?? false;
-  if (what === 'hover' || what === 'leave') _extensionAsks.notifications.hover(id, what === 'hover');
-  return false;
-});
-/** Other apps' notifications (Discord's, a website's): the same cards. */
+function _dismissNotification() { _taskbarSlots().notify(null); }
+/** Other apps' notifications (Discord's, a website's): in the same place. */
 const _appNotifications = createAppNotifications({
   helper: app.isPackaged ? '/usr/lib/atmos/atmos-notifications' : path.join(__dirname, '../linux/programs/atmos-notifications'),
   queue: () => _extensionAsks.notifications, appCatalog: () => _appCatalog(),
   windows: () => (_windows?.list() || []).filter(item => item.kind === 'native'),
   bringForward: address => _shell?.bringForward(address),
+  browser: () => { for (const [panel, spec] of _panelWindowSpecs()) if (spec.web) return { panel, name: spec.label, icon: spec.icon }; return null; },
+  openPanel: id => void _panelWindows?.open(id),
 });
 app.on('will-quit', () => _appNotifications.stop());
 /** The last picture's card away before the screen's taken again, and off it: a frame or two. */
@@ -1873,13 +1740,13 @@ async function _endShot() {
   _shell?.snipContents()?.send('snip:shot', null);
   if (_shell?.hideShot()) await new Promise(resolve => setTimeout(resolve, 50));
 }
-// The snip's or the notification's page once it listens and Hyprland lists its window; null if that takes over 4 s.
-async function _shellPageReady(surface) {
+// The snip's page once it listens and Hyprland lists its window; null if that takes over 4 s.
+async function _snipPageReady() {
   for (const until = Date.now() + 4000; Date.now() < until; await new Promise(resolve => setTimeout(resolve, 10))) {
-    const contents = surface === 'snip' ? _shell?.snipContents() : _shell?.notification.contents();
-    if (contents && _readyPages.has(contents) && (surface === 'snip' ? _shell.snipReady() : _shell.notification.ready())) return contents;
+    const contents = _shell?.snipContents();
+    if (contents && _snipPage === contents && _shell.snipReady()) return contents;
   }
-  console.warn(`[shell] the ${surface}\u2019s window wasn\u2019t ready in 4 s`);
+  console.warn(`[shell] the snip\u2019s window wasn\u2019t ready in 4 s`);
   return null;
 }
 function _snipDone(token, rect) {
@@ -1889,7 +1756,6 @@ function _snipDone(token, rect) {
   clearTimeout(timer);
   const n = value => Number(value);
   const ok = rect && typeof rect === 'object' && [rect.x, rect.y, rect.width, rect.height].every(value => Number.isFinite(n(value)) && Math.abs(n(value)) < 100000) && n(rect.width) >= 1 && n(rect.height) >= 1;
-  if (ok) _extensionAsks.notifications.pause(); // under the overlay still: the picture's coming where a notification stands
   _shell?.hideSnip();
   resolve(ok ? { x: n(rect.x), y: n(rect.y), width: n(rect.width), height: n(rect.height) } : null);
   return true;
@@ -1927,7 +1793,7 @@ function _screenshotter() {
   const { spawn } = require('child_process');
   _snip = createSnip({
     // The session's own overlay: one capture, raw, chosen from on Atmos's window.
-    grab: _grabScreen, // a notification on screen is in the picture, and stays: the overlay covers it with the same
+    grab: _grabScreen, // a notification on screen is in the picture, and stays: the overlay shows the same
     overlay: _snipOverlay,
     encodeCrop: _encodeCrop,
     write: (file, bytes) => fs.promises.writeFile(file, bytes),
@@ -1962,9 +1828,6 @@ function _screenshotter() {
 async function _takeScreenshot(win, mode, { cursorHidden = false } = {}) {
   const send = (...args) => { if (!win.isDestroyed()) win.webContents.send(...args); };
   const began = performance.now();
-  const first = !_snipping; // one asked for while another is chosen is refused (snip.cjs)
-  _snipping = true;
-  _extensionAsks.notifications.hold();
   try {
     await _endShot();
     const result = await _screenshotter().capture(mode, { cursorHidden });
@@ -1983,7 +1846,6 @@ async function _takeScreenshot(win, mode, { cursorHidden = false } = {}) {
     send('snip:error', String(error?.message || error));
     return { ok: false, error: String(error?.message || error) };
   } finally {
-    if (first) { _snipping = false; _extensionAsks.notifications.resume(); }
     console.log(`[snip] ${mode} over in ${Math.round(performance.now() - began)} ms`);
   }
 }
@@ -2069,6 +1931,8 @@ _page.handle('display:set-autohide', [ROLE.desktop], async (_event, on) => {
 // Notifications on or off, and their sound (Settings → Desktop; extension-preferences.cjs). Off, their show() returns false.
 _page.handle('notifications:state', [ROLE.desktop], () => ({ enabled: _extensionPreferences?.notificationsEnabled() !== false, sound: _extensionPreferences?.notificationSound() === true }));
 _page.handle('notifications:set-sound', [ROLE.desktop], (_event, on) => ({ ok: true, sound: _extensionPreferences.setNotificationSound(on === true) }));
+// One of Atmos's own, to see where they go and drag it where you like.
+_page.handle('notifications:try', [ROLE.desktop], () => _extensionAsks.notifications.showFromApp({ appId: 'atmos', pid: process.pid, from: 'Atmos', title: 'Drag me anywhere', body: 'Click once to read a message, again to open it' }));
 _page.handle('notifications:set-enabled', [ROLE.desktop], (_event, on) => ({ ok: true, enabled: _extensionPreferences.setNotificationsEnabled(on === true) }));
 
 // ── Every window put right (rev/restack) ─────────────────────────────────────
@@ -2144,12 +2008,10 @@ function _topFrameOf(frame, mainFrame) {
 
 /** Atmos's page again, the browser's pages closing first, as Chrome closes a tab (the engine's closePages). */
 function _reloadAtmos(win) {
-  // A newer AppImage installed since Atmos started (dev-install.sh): Atmos
-  // starts again from it (in the session, exit 75 and atmos-run does),
-  // rather than reloading the old one's page.
-  if (fileReplaced(_startedFrom, stampFile(process.env.APPIMAGE))) {
-    console.log('[main] a newer AppImage is in place: starting it');
-    _relaunching = true;
+  // A newer Atmos installed since this one started: it starts again (in the
+  // session, exit 75 and atmos-run does), rather than reloading the old one's page.
+  if (fileReplaced(_startedFrom, _installed())) {
+    console.log('[main] a newer Atmos is installed: starting it');
     _relaunchAtmos();
     app.quit();
     return;
@@ -2243,6 +2105,8 @@ app.on('web-contents-created', (_, contents) => {
     attachWebview: (...args) => _web.attachWebview(...args),
     openChild: _surfaceChild,
   });
+  // Its hidden extensions aren't put to sleep while it plays sound (extension-frame-host.js).
+  contents.on('audio-state-changed', event => { if (!contents.isDestroyed()) contents.send('page:sound', event.audible === true); });
   // No Bluetooth device for Atmos's own pages and frames: unanswered,
   // Electron would pick the first one it finds (the browser's pages are
   // answered by its engine).
@@ -2438,11 +2302,6 @@ if (_starts) app.whenReady().then(async () => {
   else if (_sandbox.off) console.warn(`[main] Chromium's sandbox is off (${_sandbox.why}); web pages load all the same (ATMOS_ALLOW_NO_SANDBOX=1, for Atmos's own tests)`);
   // How video is decoded (VA-API's driver in the GPU process, or software), and any end of the GPU process, in the session's log.
   watchVideoDecode({ app, readFile: file => fs.readFileSync(file, 'utf8') });
-  // How the last Atmos update went (atmos-update.cjs).
-  const lastUpdate = _updater.startup();
-  if (lastUpdate.installed) console.log(`[update] updated to Atmos ${lastUpdate.installed.version} from ${lastUpdate.installed.from}`);
-  if (lastUpdate.failed) console.warn(`[update] Atmos ${lastUpdate.failed} didn't install`);
-  powerMonitor.on('shutdown', () => { _sessionEnding = true; });
   // Upgrading from an Atmos that bundled every extension: what came with it
   // is installed from the packages that come with this one, at once, so
   // nothing disappears (settings and data are kept by id). A first start
@@ -2583,7 +2442,7 @@ if (_starts) app.whenReady().then(async () => {
   // (its engine's), so there are none without it.
   _updatePending = await _checkHyprlandLua().catch(() => null);
   _lock.tellPaused();
-  if (_updatePending) console.warn(`[shell] ${_updatePending.package ? 'install the new package' : 'log out'} to finish updating: ${_updatePending.why}; Atmos keeps to its own window until then`);
+  if (_updatePending) console.warn(`[shell] log out to finish updating: ${_updatePending.why}; Atmos keeps to its own window until then`);
   _shellMode = _readShellMode();
   // The last start was ended while starting them: not this time.
   if (_shellMode && !_shellGuard.starting()) { _shellMode = false; _shellFellBack = _shellGuard.reason(); }
@@ -2599,10 +2458,8 @@ if (_starts) app.whenReady().then(async () => {
   void _devFolders.restore().catch(error => console.warn('[extensions] developer folders:', error.message));
   // Handed over by a second start before this one had started: offered now.
   _devFolders.offerQueued();
-  // Check the sources soon after start and twice a day. Extensions only
-  // download when Install or Update is pressed; a newer Atmos downloads by
-  // itself with "Update Atmos automatically" (atmos-update.cjs). Hourly, a
-  // reminder for an Atmos update left waiting two days.
+  // Check the sources soon after start and twice a day. Nothing downloads
+  // until Install or Update is pressed.
   if (upgrading && !_seedSources().length) void _installs.downloadForUpgrade();
   setTimeout(() => void _installs.checkForUpdates(), 5000);
   setInterval(() => {
@@ -2631,26 +2488,6 @@ for (const signal of ['SIGINT', 'SIGHUP', 'SIGTERM']) {
     });
   } catch { /* a signal this platform doesn't have */ }
 }
-
-// Like Chrome: a downloaded Atmos update installs as Atmos quits (when
-// updating automatically, on a per-user install), or for "Restart to
-// update" (and starts Atmos again). will-quit comes once the windows have
-// closed, browser pages' last events included (atmos-update.cjs).
-app.on('will-quit', () => {
-  if (!_started || _sessionEnding) return;
-  if (_installOnQuit) {
-    try {
-      _updater.installNow();
-      console.log(`[update] installing Atmos ${_updater.state().version}; it starts again afterwards`);
-    } catch (error) {
-      console.warn('[update] not installed, starting again as before:', error.message);
-      _relaunchAtmos();
-    }
-    return;
-  }
-  if (_relaunching) return;
-  if (_updater.installOnQuit()) console.log(`[update] installing Atmos ${_updater.state().version} as Atmos quits`);
-});
 
 // Atmos restarting itself in the Atmos session: the session starts it again.
 app.on('quit', () => {

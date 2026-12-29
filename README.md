@@ -16,6 +16,8 @@ on Hyprland.
 
 ## Install
 
+Atmos is made for one monitor for now.
+
 **Step 1:** Boot the latest [Arch ISO](https://archlinux.org/download/), run
 archinstall and set:
 
@@ -23,7 +25,7 @@ archinstall and set:
 - Network: NetworkManager
 - User account: yourself, as a superuser (sudo)
 - Locales: your keyboard layout, language and time zone
-- NVIDIA's open driver, if you have an NVIDIA card
+- NVIDIA's open driver, if you have a GTX 16, RTX 20 or newer (older cards: [Arch's NVIDIA page](https://wiki.archlinux.org/title/NVIDIA))
 
 **Step 2:** Sign into your account and run:
 

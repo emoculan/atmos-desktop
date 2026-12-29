@@ -162,7 +162,7 @@ const options = { skip: !lua && 'lua is not installed (pacman -S lua)' };
 
 test('the config loads, with its binds', options, () => {
   const { binds } = run('');
-  for (const keys of ['CTRL + ALT + Delete', 'SUPER + L', 'SUPER + V', 'SUPER + SHIFT + S', 'Print', 'SUPER + SHIFT + F', 'SHIFT + Print', 'SUPER + Super_L (release)', 'SUPER + SHIFT + Q', 'XF86AudioPlay', 'XF86AudioRaiseVolume']) {
+  for (const keys of ['CTRL + ALT + Delete', 'SUPER + L', 'SUPER + V', 'SUPER + SHIFT + S', 'Print', 'SUPER + SHIFT + F', 'SHIFT + Print', 'SUPER + Super_L (release)', 'SUPER + SHIFT + Q', 'ALT + F4', 'XF86AudioPlay', 'XF86AudioRaiseVolume']) {
     assert.ok(binds.includes(keys), keys);
   }
   assert.ok(!binds.some(keys => /Super_R/.test(keys)), 'Super_R left alone');
@@ -1081,7 +1081,7 @@ test('the taskbar\'s corners are square, the overlays\' and panels\' round: no l
     return rounding;
   };
   assert.equal(roundingFor('atmos', 'Atmos Taskbar'), 0, 'the taskbar');
-  for (const title of ['Atmos Command Bar', 'Atmos Switcher', 'Atmos Flyout', 'Atmos Notification']) assert.equal(roundingFor('atmos', title), 10, title);
+  for (const title of ['Atmos Command Bar', 'Atmos Switcher', 'Atmos Flyout']) assert.equal(roundingFor('atmos', title), 10, title);
   for (const title of ['Browser', 'Terminal', 'Music', 'Chat', 'Finance']) assert.equal(roundingFor('atmos', title), 10, `${title}'s window`);
 });
 
@@ -1772,7 +1772,7 @@ print('compositor:' .. table.concat(told, ' ') .. '|' .. (#recorded.execs - befo
 local function bound(keys) for _, b in ipairs(recorded.binds) do if b.keys == keys then return b end end end
 told = {}
 local locked = {}
-for _, keys in ipairs({ 'SUPER + V', 'XF86AudioPlay', 'XF86AudioPause', 'XF86AudioNext', 'XF86AudioPrev' }) do
+for _, keys in ipairs({ 'SUPER + V', 'SUPER + O', 'XF86AudioPlay', 'XF86AudioPause', 'XF86AudioNext', 'XF86AudioPrev' }) do
   local b = bound(keys)
   b.action()
   if b.options.locked then table.insert(locked, keys) end
@@ -1793,8 +1793,8 @@ print('failed:' .. tostring(recorded.execs[#recorded.execs]))
   assert.equal(result.status, 0, result.stderr);
   const lines = Object.fromEntries(result.stdout.trim().split('\n').filter(line => line.includes(':')).map(line => [line.slice(0, line.indexOf(':')), line.slice(line.indexOf(':') + 1)]));
   assert.equal(lines.compositor, 'switcher-next launcher|0', 'through the compositor: no process started');
-  assert.equal(lines.keys, 'clipboard play-pause play-pause next previous|0|XF86AudioPlay XF86AudioPause XF86AudioNext XF86AudioPrev',
-    'Super+V and the media keys through it too, the media keys still on the lock screen');
+  assert.equal(lines.keys, 'clipboard order play-pause play-pause next previous|0|XF86AudioPlay XF86AudioPause XF86AudioNext XF86AudioPrev',
+    'Super+V, Super+O and the media keys through it too, the media keys still on the lock screen');
   assert.equal(lines['keys refused'], '/usr/bin/atmos-control clipboard', 'refused: atmos-control, as before');
   assert.equal(lines.refused, '/usr/bin/atmos-control switcher-commit', 'the compositor couldn\'t write it: atmos-control');
   assert.equal(lines.failed, '/usr/bin/atmos-control launcher', 'an error in it: atmos-control');
@@ -1958,6 +1958,15 @@ drag(files, -290, -250); say('corner', files)
 drag(foot, 3072 - 803 - 50 - 1500, 1674 - 607 - 20 - 300); say('far corner', foot)
 put(files, 60, 60, 2960, 1580); drag(files, -10, -10); say('all sides', files)
 put(files, 300, 300, 640, 640); drag(files, 100, 100); print('between:' .. files.at.x % 64 .. ',' .. files.at.y % 64)
+-- Clicked anywhere while it's still gliding there: it's put there at once, not left on the way.
+put(files, 300, 300, 640, 640); ticks(1); atmosSnap.press()
+atmosSnap.began(files.address, 350, 310, 300, 300, 640, 640)
+ticks(1); files.at = { x = 400, y = 400 }; ticks(1)
+atmosSnap.release(); atmosSnap.ended(450, 410)
+atmosGrid.tick(); table.remove(timers, 1)(); table.remove(timers, 1)()
+print('on the way:' .. tostring(files.at.x % 64 ~= 32))
+atmosSnap.press(); ticks(1); atmosSnap.release(); ticks(3)
+print('clicked meanwhile:' .. files.at.x % 64 .. ',' .. files.at.y % 64)
 atmosGrid.off = { x = 0, y = 0 }; put(files, 300, 300, 1504, 640); put(foot, 1500, 1900, 800, 600)
 drag(files, -280, -280); say('left', files)
 local other = window({ address = '0xb3', class = 'atmos', title = 'Browser', at = { x = 1700, y = 200 }, size = { x = 1300, y = 1200 } })
@@ -2020,6 +2029,8 @@ put(files, 16, 16, 400, 1640); put(foot, 432, 46, 2624, 1610); lock(5, 5); say('
   assert.equal(lines.corner, '32,32 640x640', 'half a step from both edges');
   assert.equal(lines['far corner'], `${3040 - 803},${1644 - 607} 803x607`, 'an app from the right and the taskbar, its size its own');
   assert.equal(lines['all sides'], '32,32 2960x1580', 'near all of them: a gap from the left and top');
+  assert.equal(lines['on the way'], 'true');
+  assert.equal(lines['clicked meanwhile'], lines.between, 'a click during the glide doesn\'t leave it off the lines');
   assert.equal(lines.between, '32,32', 'further in: lines that agree with the gaps');
   assert.equal(lines.left, '32,32 1504x640');
   assert.equal(lines.right, '1740,32 1300x1200', 'its right a gap from the screen');
@@ -2209,6 +2220,44 @@ test('the shell\'s windows and the desktop are those the compositor never resize
   const { SHELL_TITLES, DESKTOP_TITLE } = require('../../core/system/shell/shell-windows.cjs');
   assert.deepEqual(fixed.sort(), [DESKTOP_TITLE, ...Object.values(SHELL_TITLES)].sort());
   assert.match(source, new RegExp(`array<std::string_view, ${fixed.length}>`));
+});
+
+test('Alt+F4 closes the window; on the desktop it asks for the shutdown screen, and never logs out however often', options, () => {
+  const steps = `
+local told, exits, closed, active = {}, 0, {}, nil
+atmosTell = function(word) table.insert(told, word) end
+hl.dsp.window.close = function(what) return { closes = what.window.address } end
+hl.dispatch = function(what)
+    if type(what) ~= 'table' then return end
+    if what.dispatcher == 'exit' then exits = exits + 1 end
+    if what.closes then table.insert(closed, what.closes) end
+end
+hl.get_active_window = function() return active end
+local press
+for _, b in ipairs(recorded.binds) do if b.keys == 'ALT + F4' then press = b.action end end
+assert(type(press) == 'function')
+local clock = 0
+local function now(name, times)
+    for _ = 1, times or 1 do clock = clock + 100; superTap.lastAt = clock; press() end
+    print(name .. ' ' .. #closed .. ' ' .. #told .. ' ' .. exits)
+end
+local function window(address, role) if role then atmosWindows[address] = role end return { address = address, class = role and 'atmos' or 'foot', title = 'x' } end
+active = window('0xb1'); now('app')
+active = window('0xf1', 'leave'); now('leave-window')
+active = window('0xf2', 'bar'); now('launcher')
+active = window('0xa1', 'desktop'); now('desktop')
+active = window('0xa2', 'taskbar'); now('taskbar')
+active = nil; now('none', 20)
+assert(atmosLeave.asked == nil, 'Ctrl+Alt+Delete after it only asks')
+atmosLeave.set(true); now('open', 20); atmosLeave.set(false)
+active = window('0xb1'); atmosSwitcher.active = true; now('switcher'); atmosSwitcher.active = false
+for _, word in ipairs(told) do assert(word == 'leave-shutdown') end`;
+  const file = path.join(path.dirname(harness), 'alt-f4.lua');
+  fs.writeFileSync(file, `${HARNESS.slice(0, HARNESS.indexOf('local summary = {}'))}\n${steps}`);
+  const result = spawnSync('lua', [file, CONFIG, ''], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.stdout.trim().split('\n').filter(line => /^[a-z-]+ \d+ \d+ \d+$/.test(line)),
+    ['app 1 0 0', 'leave-window 1 0 0', 'launcher 1 0 0', 'desktop 1 1 0', 'taskbar 1 2 0', 'none 1 22 0', 'open 1 22 0', 'switcher 1 22 0']);
 });
 
 test('Ctrl+Alt+Delete asks Atmos for its screen; again, with it open or Atmos stuck, logs out here', options, () => {

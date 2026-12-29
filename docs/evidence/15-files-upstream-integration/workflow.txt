@@ -1,0 +1,11 @@
+✔ selection totals reuse the preview measurement and skip folder links (56.388878ms)
+✔ partial selections say at least; a changed selection stops queued walks (2.341716ms)
+✔ an unreadable subfolder makes the measured bytes a lower bound (33.715895ms)
+ℹ tests 137
+ℹ suites 0
+ℹ pass 137
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 11026.032755

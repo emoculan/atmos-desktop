@@ -1,0 +1,15 @@
+✔ selection totals reuse the preview measurement and skip folder links (30.619167ms)
+✔ partial selections say at least; a changed selection stops queued walks (1.566767ms)
+✔ a local worker finishes past 20,000 entries and reuses the complete total on return (472.2555ms)
+✔ an unreadable subfolder makes the measured bytes a lower bound (38.13314ms)
+✔ AppImages are packages handed to a registered installer, never executed as programs by Files (0.224142ms)
+✔ Open with on an AppImage lists its registered installer (0.95793ms)
+✔ an AppImage with no registered installer never runs or falls back to a generic handler (0.435393ms)
+ℹ tests 161
+ℹ suites 0
+ℹ pass 161
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 5562.269832

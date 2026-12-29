@@ -123,6 +123,17 @@ player, a timer) belongs in `boot.js`.
 A panel's frame fills its window. A settings frame is as tall as its `<body>`,
 so don't give that `height: 100%` or position its content absolutely.
 
+### When it's out of sight
+
+A panel that has been hidden or minimised for 3 minutes with nothing going on
+is closed to save memory, and starts again when it's shown (SDK 1.29). Save
+what should still be there with `atmos.state`. It stays while it plays sound,
+and while you say so: `atmos.surface.setBusy('unsaved', true)`, then `false`.
+
+`boot.js` runs all the time. If yours only answers commands, calls, keys and
+news from your other frames, let it sleep too: `"boot": { "sleeps": true }`.
+It starts again for those, but its own timers stop while it sleeps.
+
 ### What a frame loads
 
 Frames load ES modules, stylesheets, fonts and images from your own folder.
@@ -495,7 +506,7 @@ after a click or key:
 | `atmos.clipboard.writeText(text)` / `writeImage(png)` | Copies, just after a click or key | Nothing |
 | `atmos.shortcuts.list()` | Atmos's keyboard shortcuts, to show | Nothing |
 | `atmos.midi.onMessage(fn)` / `inputs()` / `onInputsChange(fn)` | What MIDI keyboards play | `"midi"` in `browser` |
-| `atmos.notifications.show({ title, body, silent })` | Experimental. Shows a card above the taskbar, with a sound if the user turned that on (never with `silent: true`): clicking it calls `onClick`, or shows the extension's panel when it has no click listener. Resolves `true` once shown | `"notifications"` in `browser` |
+| `atmos.notifications.show({ title, body, silent })` | Experimental. Shows `title` on the taskbar with your extension's name and icon (`body` once it's clicked, and a second click opens it), with a sound if the user turned that on (never with `silent: true`): clicking it calls `onClick`, or shows the extension's panel when it has no click listener. Resolves `true` once shown | `"notifications"` in `browser` |
 
 For sound, use an `<audio>` element. In `boot.js` it keeps playing whatever
 opens and closes.
@@ -793,6 +804,7 @@ use something new, ask for the Atmos that has it:
 
 | Atmos | SDK | New in it |
 |---|---|---|
+| 2.0.28 | 1.29 | Idle panels sleep; `atmos.surface.setBusy`, `"sleeps"` for `boot.js` |
 | 2.0.20 | 1.27 | Taskbar slots with popups, pictures and clicks; `atmos.nowPlaying` |
 | 2.0.15 | 1.24 | |
 

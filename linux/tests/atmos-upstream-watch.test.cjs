@@ -161,7 +161,11 @@ else if ((match = endpoint.match(/commits\\/([0-9a-f]+)\\/status/))) file = 'com
 else if ((match = endpoint.match(/commits\\/([0-9a-f]+)\\/check-runs/))) file = 'commit-' + match[1] + '-check-runs.json';
 if (!file) { console.error('fake gh: unknown endpoint ' + endpoint); process.exit(2); }
 const full = path.join(process.env.FAKE_GH_DIR, file);
-if (fs.existsSync(full)) process.stdout.write(fs.readFileSync(full, 'utf8'));
+if (file === 'issues.json' && endpoint.includes('state=open')) {
+  const pages = JSON.parse(fs.readFileSync(full, 'utf8'));
+  process.stdout.write(JSON.stringify(pages.map(page => page.filter(i => i.state === 'open'))));
+}
+else if (fs.existsSync(full)) process.stdout.write(fs.readFileSync(full, 'utf8'));
 else if (file.endsWith('-comments.json') || file.endsWith('-reviews.json')) process.stdout.write('[]');
 else if (file.endsWith('-status.json')) process.stdout.write('{"state":"pending","statuses":[]}');
 else if (file.endsWith('-check-runs.json')) process.stdout.write('[{"total_count":0,"check_runs":[]}]');
@@ -290,7 +294,7 @@ test('stale schedules, failed runs and bot stops alert independently of release 
   assert.equal(check([run]).length, 1);
   assert.deepEqual(state(world).lastRun.errors, []);
   assert.match(check([{ ...run, conclusion: 'failure' }])[1], /actions\/runs\/17/);
-  const issue = { number: 23, user: { login: 'github-actions[bot]' }, body: '<!-- atmos-files-pipeline-stop -->' };
+  const issue = { number: 23, state: 'open', user: { login: 'github-actions[bot]' }, body: '<!-- atmos-files-pipeline-stop -->' };
   assert.match(check([run], [issue])[2], /issues\/23/);
   assert.match(summary(world), /issues\/23/);
   assert.equal(check([run], [{ ...issue, user: { login: 'other' } }]).length, 3);
@@ -301,6 +305,34 @@ test('stale schedules, failed runs and bot stops alert independently of release 
   assert.equal(check([run]).length, 5);
   assert.deepEqual(state(world).lastRun.errors, []);
   assert.deepEqual(systemctlCalls(world), []);
+});
+
+test('closing a stop acknowledges only its failed attempt, even after a watcher restart', t => {
+  const world = makeWorld();
+  t.after(() => fs.rmSync(world.dir, { recursive: true, force: true }));
+  signedChannel(path.join(world.data, 'atmos-files'), world.fixtures, true)('2.0.26');
+  const now = Date.now();
+  const time = delta => new Date(now + delta).toISOString();
+  const failed = { id: 17, event: 'schedule', status: 'completed', conclusion: 'failure',
+    created_at: time(-60000), updated_at: time(-50000) };
+  const issue = { number: 23, state: 'open', user: { login: 'github-actions[bot]' },
+    body: '<!-- atmos-files-pipeline-stop -->\n[Plan failure](https://github.com/emoculan/atmos-desktop/actions/runs/17)' };
+  const check = (run, stop) => {
+    writeJson(path.join(world.fixtures, 'runs.json'), { workflow_runs: [run] });
+    writeJson(path.join(world.fixtures, 'issues.json'), [[stop]]);
+    assert.equal(runWatch(world).status, 0);
+    return notifications(world).length;
+  };
+  const closed = { ...issue, state: 'closed', closed_at: time(-30000) };
+  assert.equal(check(failed, issue), 1);
+  assert.equal(check(failed, closed), 1);
+  assert.deepEqual(state(world).lastRun.errors, []);
+  assert.equal(check({ ...failed, id: 1 }, closed), 2);
+  assert.equal(check({ ...failed, updated_at: time(-1000) }, closed), 3);
+  assert.equal(check({ ...failed, id: 18 }, closed), 4);
+  const stale = time(-3 * 3600000);
+  assert.equal(check({ ...failed, created_at: stale, updated_at: stale }, closed), 5);
+  assert.match(summary(world), /Zamanlanmış çalışma gecikti/);
 });
 
 test('a rollback or nonstable index never starts the update service', t => {
