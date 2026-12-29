@@ -224,7 +224,6 @@ export const CATALOGS = Object.freeze({
     // Directory index
     'File index': 'Dosya dizini',
     'Index my files': 'Dosyalarımı dizine ekle',
-    'Fast name search': 'Hızlı ad araması',
     'Index hidden folders': 'Gizli klasörleri dahil et',
     'Index code projects': 'Kod projelerini dahil et',
     'Switch Atmos Files on first (Settings → Files)': 'Önce Atmos Files’ı açın (Ayarlar → Dosyalar)',

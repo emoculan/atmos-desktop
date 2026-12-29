@@ -28,6 +28,8 @@ test('selection totals reuse the preview measurement and skip folder links', asy
   queue.want(items.map(spec));
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(M.sizeLabel(items), '456 B');
+  queue.want(items.map(spec));
+  assert.equal(M.sizeLabel([...items]), '456 B', 'the same selection redraws immediately');
   assert.deepEqual(calls, ['a', 'empty', 'b']);
   assert.equal(M.sizeLabel([items[2]]), '0 B');
 });

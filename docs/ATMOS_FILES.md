@@ -133,7 +133,9 @@ viewer for images.
 `application/x-appimage` are treated as packages rather than directly runnable
 programs. **Open with…** lists the apps `gio` has registered for them (CachyOS
 Package Installer, for instance), and double-clicking hands the file to the
-registered handler. Other programs, launchers and scripts stay refused.
+registered handler. Without a registered handler Files reports that no app
+is available. It never sets the executable bit or runs the AppImage itself.
+Other programs, launchers and scripts stay refused.
 
 ## Drives and BitLocker
 

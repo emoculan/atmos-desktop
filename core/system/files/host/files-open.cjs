@@ -276,6 +276,13 @@ function createOpener({ execFile, spawn, env, entryFor = () => null, execFor = n
     const type = await typeOf(real);
     const allowed = allowedFor(type, stat);
     if (!allowed.open) return { ok: false, type, why: allowed.why };
+    // An unqualified gio open could fall back to a handler for generic executables.
+    if (APPIMAGE_TYPES.has(type)) {
+      const found = await mimeApps(type);
+      const installer = [found.default, ...found.registered].find(id =>
+        id && id !== OWN_VIEWER && entryFor(id) && !runsIt(id));
+      return installer ? openWith(real, stat, installer) : { ok: false, type, code: 'ENOAPP' };
+    }
     if (execFor) {
       const found = await mimeApps(type);
       // Files' own viewer couldn't show it, so it's asking here: the next app for it, never itself again.
