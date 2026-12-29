@@ -40,6 +40,7 @@ import { openMenuAt, openMenu, closeOpenMenu } from '../../js/core/context-menu.
 import { createSong } from './song.js';
 import { convertKind } from './convert.js';
 import { tabDrag } from '../../js/sdk/tab-drag.js';
+import { placesDrag } from './places-drag.js';
 
 const TYPE_AHEAD_MS = 900;
 const MAX_OPEN_AT_ONCE = 20;
@@ -120,6 +121,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
   const layer = $('.files-layer');
 
   let places = null;
+  let placesRequest = 0;
   let prefs = { hidden: false, sort: { key: 'name', descending: false } };
   let zoomSave = 0; // Ctrl+wheel's size, saved once the wheel rests
   const tabs = [];
@@ -196,8 +198,22 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
   // An added place's icon: Documents, Pictures… their own when it's that folder, else a folder's.
   const placeIdOf = where => (places?.folders || []).find(folder => M.samePath(folder.path, where))?.id || 'folder';
 
+  let placesDrawOwed = false;
+  const draggingPlaces = placesDrag(sidebar, {
+    async onDrop(where, target, side) {
+      try { await api.moveBookmarkRelative(where, target, side); } catch (error) { notice(localizedError(error.code, M.errorText(error.code))); }
+      await loadPlaces();
+    },
+    onRelease() {
+      // Let the click (if any) through to the button before redrawing a list refreshed during the press.
+      if (placesDrawOwed) setTimeout(() => { if (placesDrawOwed) drawSidebar(); }, 0);
+    },
+  });
+
   function drawSidebar() {
     if (!places) return;
+    if (draggingPlaces.pressed) { placesDrawOwed = true; return; }
+    placesDrawOwed = false;
     // Home and Downloads always, then the folders you added (GTK's bookmarks file, in its order: renamed,
     // moved, removed from their menu), then the Trash. Documents, Pictures and the rest only if added.
     const rows = [
@@ -212,7 +228,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     for (const row of rows) {
       const button = document.createElement('button');
       button.type = 'button';
-      button.className = 'files-place';
+      button.className = row.bookmark ? 'files-place files-place-bookmark' : 'files-place';
       button.innerHTML = `${row.icon || placeIcon(row.id)}<span></span>`;
       button.querySelector('span').textContent = row.label;
       button.title = pathless(row.location) ? locationLabel(row.location) : M.displayOf(row.location.path);
@@ -388,7 +404,11 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     void loadPlaces();
   });
   async function loadPlaces() {
-    try { places = await api.places(); } catch { places = places || { home: '/', folders: [], drives: [], bookmarks: [] }; }
+    const request = ++placesRequest;
+    let next;
+    try { next = await api.places(); } catch { next = places || { home: '/', folders: [], drives: [], bookmarks: [] }; }
+    if (request !== placesRequest) return;
+    places = next;
     drawSidebar();
   }
 

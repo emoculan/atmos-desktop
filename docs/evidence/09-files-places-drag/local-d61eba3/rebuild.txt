@@ -1,0 +1,56 @@
+npm warn Unknown env config "nodedir". This will error in a future major version of npm. See `npm help npmrc` for supported config options.
+npm notice run node-pty@1.1.0 install
+npm notice run node scripts/prebuild.js || node-gyp rebuild
+> Checking prebuilds...
+> Rebuilding because directory <source>/node_modules/node-pty/prebuilds/linux-x64 does not exist
+gyp info it worked if it ends with ok
+gyp info using node-gyp@12.4.0
+gyp info using node@26.15.0 | linux | x64
+gyp info find Python using Python version 3.14.10 found at "/usr/bin/python3"
+gyp info spawn /usr/bin/python3
+gyp info spawn args [
+gyp info spawn args '<source>/node_modules/node-gyp/gyp/gyp_main.py',
+gyp info spawn args 'binding.gyp',
+gyp info spawn args '-f',
+gyp info spawn args 'make',
+gyp info spawn args '-I',
+gyp info spawn args '<source>/node_modules/node-pty/build/config.gypi',
+gyp info spawn args '-I',
+gyp info spawn args '<source>/node_modules/node-gyp/addon.gypi',
+gyp info spawn args '-I',
+gyp info spawn args '/usr/include/node/common.gypi',
+gyp info spawn args '-Dlibrary=shared_library',
+gyp info spawn args '-Dvisibility=default',
+gyp info spawn args '-Dnode_root_dir=/usr',
+gyp info spawn args '-Dnode_gyp_dir=<source>/node_modules/node-gyp',
+gyp info spawn args '-Dnode_lib_file=/usr/$(Configuration)/node.lib',
+gyp info spawn args '-Dmodule_root_dir=<source>/node_modules/node-pty',
+gyp info spawn args '-Dnode_engine=v8',
+gyp info spawn args '--depth=.',
+gyp info spawn args '--no-parallel',
+gyp info spawn args '--generator-output',
+gyp info spawn args 'build',
+gyp info spawn args '-Goutput_dir=.'
+gyp info spawn args ]
+gyp info spawn make
+gyp info spawn args [ 'BUILDTYPE=Release', '-C', 'build' ]
+make: Entering directory '<source>/node_modules/node-pty/build'
+  TOUCH Release/obj.target/../node-addon-api/node_addon_api_except.stamp
+  CXX(target) Release/obj.target/pty/src/unix/pty.o
+In file included from ../../node-addon-api/napi.h:13,
+                 from ../src/unix/pty.cc:21:
+../src/unix/pty.cc: In member function ‘std::thread::_State_impl<std::thread::_Invoker<std::tuple<SetupExitCallback(Napi::Env, Napi::Function, int)::{lambda()#1}> > >::_M_run()’:
+/usr/include/node/node_api.h:79:54: warning: ‘<source>/node_modules/node-pty/build/Release/obj.target/pty/src/unix/pty.gcda’ profile count data file not found [-Wmissing-profile]
+   79 |   NAPI_MODULE_INIT() { return regfunc(env, exports); }
+      |                                                      ^
+  SOLINK_MODULE(target) Release/obj.target/pty.node
+  COPY Release/pty.node
+make: Leaving directory '<source>/node_modules/node-pty/build'
+gyp info ok
+npm notice run node-pty@1.1.0 postinstall
+npm notice run node scripts/post-install.js
+> Cleaning release folder...
+> Moving conpty.dll...
+  SKIPPED (not Windows)
+npm warn rebuild 1 package had install scripts blocked because they are not covered by allowScripts. Run `npm install-scripts ls` to review.
+rebuilt dependencies successfully

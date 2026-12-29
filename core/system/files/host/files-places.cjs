@@ -171,6 +171,23 @@ function moveBookmark(text, where, step) {
   return joined(lines);
 }
 
+/** Move a bookmark before or after another in one change, keeping the other lines in their slots. */
+function moveBookmarkRelative(text, where, target, side) {
+  if (!text || where === target || (side !== 'before' && side !== 'after')) return text;
+  const { lines, bookmarks } = parseBookmarks(text);
+  const paths = bookmarks.map(mark => mark.path);
+  const source = paths.indexOf(where), anchor = paths.indexOf(target);
+  // A disappeared or ambiguous path must not move an unrelated bookmark.
+  if (source < 0 || anchor < 0 || paths.lastIndexOf(where) !== source || paths.lastIndexOf(target) !== anchor) return text;
+  const slots = bookmarks.map(mark => mark.line);
+  const ordered = slots.map(line => lines[line]);
+  const [held] = ordered.splice(source, 1);
+  const at = anchor - (source < anchor ? 1 : 0) + (side === 'after' ? 1 : 0);
+  ordered.splice(at, 0, held);
+  slots.forEach((line, index) => { lines[line] = ordered[index]; });
+  return lines.join('\n') + (text.endsWith('\n') ? '\n' : '');
+}
+
 module.exports = {
-  userDirs, parseMountinfo, drives, uriOf, pathOfUri, parseBookmarks, addBookmark, removeBookmark, renameBookmark, moveBookmark,
+  userDirs, parseMountinfo, drives, uriOf, pathOfUri, parseBookmarks, addBookmark, removeBookmark, renameBookmark, moveBookmark, moveBookmarkRelative,
 };

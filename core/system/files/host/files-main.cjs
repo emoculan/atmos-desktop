@@ -320,6 +320,7 @@ function createFilesMain({ electron, page: _page, roles: _roles, ROLE, appEnv, p
   _filesHandle('files:unbookmark', (_owner, where) => _files().unbookmark(where));
   _filesHandle('files:rename-bookmark', (_owner, where, label) => _files().renameBookmark(where, typeof label === 'string' ? label : ''));
   _filesHandle('files:move-bookmark', (_owner, where, step) => _files().moveBookmark(where, step === -1 ? -1 : 1));
+  _filesHandle('files:move-bookmark-relative', (_owner, where, target, side) => _files().moveBookmarkRelative(where, target, side));
   _filesHandle('files:prefs', () => _filesPrefs().get());
   // The window's own choices (hidden files, sort, a folder's view); never the switch, which is Settings'.
   _filesHandle('files:set-prefs', (_owner, change) => _filesPrefs().set({ hidden: change?.hidden, sort: change?.sort, last: change?.last, preview: change?.preview, list: change?.list }));
