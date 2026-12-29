@@ -7,6 +7,7 @@ const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const assert = require('node:assert/strict');
 const { canonicalJson, keyIdFor } = require('../verify-release.cjs');
+const { stable, currentRelease, installer, archInstaller } = require('./upstream.cjs');
 const repo = 'emoculan/atmos-desktop';
 const branch = 'atmos-files';
 const upstream = 'https://github.com/samsaraserenade/atmos-desktop';
@@ -17,7 +18,6 @@ const run = (cmd, ...args) => execFileSync(cmd, args, { encoding: 'utf8', maxBuf
 const git = (...args) => run('git', ...args);
 const gh = (...args) => run('gh', ...args);
 const api = suffix => JSON.parse(gh('api', 'repos/' + repo + suffix));
-const stable = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 function sha(value) {
   assert.match(value, /^[0-9a-f]{40}$/);
   return value;
@@ -35,23 +35,17 @@ function verified(file, keys) {
   const [version, name, digest, bytes] = info.split('\n');
   return { version, name, digest, size: Number(bytes), doc: JSON.parse(fs.readFileSync(file)) };
 }
-function currentRelease(dir) {
-  const file = path.join(dir, 'upstream.json');
-  run('curl', '--proto', '=https', '-fsSL', '--retry', '2', '--max-time', '45',
-    upstream + '/releases/download/desktop-latest/index.json', '-o', file);
-  const release = verified(file, path.resolve(__dirname, '../trusted-keys.json'));
-  assert.match(release.version, stable);
-  release.commit = sha(release.doc.core.commit);
-  return release;
-}
 function shouldPublish(next, last) {
   assert.match(next.version, stable);
   if (!last) return true;
   assert.match(last.upstream.version, stable);
   assert.equal(last.core.version, last.upstream.version + '+files.1');
   if (last.upstream.version === next.version) {
-    assert.equal(last.upstream.digest, next.digest, 'Upstream replaced a published installer');
     assert.equal(last.upstream.commit, next.commit, 'Upstream changed the release commit');
+    // Legacy releases only used AppImage. Different formats have different hashes.
+    if (next.digest && (last.upstream.format || 'appimage') === (next.format || 'appimage')) {
+      assert.equal(last.upstream.digest, next.digest, 'Upstream replaced a published installer');
+    }
     return false;
   }
   const old = last.upstream.version.split('.').map(BigInt);
@@ -59,6 +53,14 @@ function shouldPublish(next, last) {
   const i = parts.findIndex((p, j) => p !== old[j]);
   assert.ok(parts[i] > old[i], 'Upstream version went backwards');
   return true;
+}
+function publicationInput(next, last, local) {
+  if (shouldPublish(next, last)) return installer(next, local);
+  if (last.upstream.format === 'arch') {
+    // An additional AppImage must not hide replacement of the original Arch input.
+    assert.equal(archInstaller(next, local).digest, last.upstream.digest, 'Upstream replaced a published installer');
+  }
+  return null;
 }
 function latest(dir) {
   const published = api('/releases?per_page=100').filter(r => !r.draft && !r.prerelease);
@@ -131,11 +133,17 @@ function dependencies(before, after) {
   }
 }
 function plan() {
-  if (paused(issues())) return console.log('Paused until the stop issue is closed.');
+  const history = issues();
+  const stop = history.find(i => i.state === 'open');
+  if (stop) {
+    const message = `Sync and release paused: https://github.com/${repo}/issues/${stop.number}`;
+    console.log('::warning::' + message);
+    if (env.GITHUB_STEP_SUMMARY) fs.appendFileSync(env.GITHUB_STEP_SUMMARY, message + '\n');
+    return;
+  }
   if (stale()) return;
   // A queued skip, cancellation or successful no-op must never hide a
   // failed report. Query the latest occurrence of each failure directly.
-  const history = issues();
   for (const status of ['failure', 'timed_out']) {
     const runs = api('/actions/workflows/atmos-files.yml/runs?branch=atmos-files&per_page=1&status=' + status);
     if (paused(history, runs.workflow_runs[0])) return;
@@ -151,17 +159,23 @@ function plan() {
   git('merge-base', '--is-ancestor', anchor, desktop);
   const tree = candidate(base, desktop);
   const sync = git('merge-base', base, desktop) !== desktop;
-  const next = currentRelease(env.RUNNER_TEMP);
+  const next = currentRelease();
   git('merge-base', '--is-ancestor', next.commit, desktop);
+  assert.equal(JSON.parse(git('show', next.commit + ':package.json')).version, next.version,
+    'Signed upstream version differs from its source');
   const last = latest(env.RUNNER_TEMP);
   if (last) git('merge-base', '--is-ancestor', sha(last.upstream.commit), desktop);
-  const publish = shouldPublish(next, last);
+  const input = publicationInput(next, last);
+  const publish = Boolean(input);
   if (publish) {
     dependencies(...[next.commit, tree].map(ref => JSON.parse(git('show', ref + ':package-lock.json'))));
+    output('digest', input.digest);
+    output('format', input.format);
+    console.log('Verified release input:', input.name);
   }
   console.log({ desktop, tree, sync, publish, version: next.version });
   for (const [key, value] of Object.entries({ desktop, tree, sync, publish,
-    version: next.version, digest: next.digest, release: next.commit })) output(key, value);
+    version: next.version, release: next.commit })) output(key, value);
 }
 function reproduce() {
   const desktop = fetchDesktop();
@@ -183,7 +197,8 @@ function integrate() {
   output('source', source);
 }
 
-function sign(file, version, upstreamDigest, release, source, tree, key) {
+function sign(file, version, upstreamDigest, release, source, tree, key, format = 'appimage') {
+  assert.ok(['appimage', 'arch'].includes(format));
   assert.match(upstreamDigest, /^[0-9a-f]{64}$/);
   const name = imageName(version);
   assert.equal(path.basename(file), name);
@@ -191,7 +206,7 @@ function sign(file, version, upstreamDigest, release, source, tree, key) {
   const digest = crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
   const body = {
     format: 1, name: 'Atmos Files', packages: [],
-    upstream: { version, commit: sha(release), digest: upstreamDigest },
+    upstream: { version, commit: sha(release), digest: upstreamDigest, format },
     core: {
       version: version + '+files.1', commit: sha(source), tree: sha(tree),
       installers: [{ platform: 'linux', arch: 'x64', file: name, sha256: digest, size: fs.statSync(file).size }],
@@ -205,7 +220,8 @@ function sign(file, version, upstreamDigest, release, source, tree, key) {
 function prepare() {
   gate(env.SOURCE_SHA);
   assert.equal(api('/git/commits/' + env.SOURCE_SHA).tree.sha, sha(env.SOURCE_TREE));
-  const next = currentRelease(env.RUNNER_TEMP);
+  const next = installer(currentRelease());
+  assert.equal(next.format, env.UPSTREAM_FORMAT);
   assert.equal(next.version, env.UPSTREAM_VERSION);
   assert.equal(next.commit, env.RELEASE_COMMIT);
   assert.equal(next.digest, env.UPSTREAM_DIGEST);
@@ -218,7 +234,7 @@ function signPackage() {
   delete env.FILES_SIGNING_KEY;
   const file = 'dist/' + imageName(env.UPSTREAM_VERSION);
   const index = sign(file, env.UPSTREAM_VERSION, env.UPSTREAM_DIGEST, env.RELEASE_COMMIT,
-    env.SOURCE_SHA, env.SOURCE_TREE, key);
+    env.SOURCE_SHA, env.SOURCE_TREE, key, env.UPSTREAM_FORMAT);
   assert.equal(index.core.installers[0].sha256, env.TESTED_DIGEST);
   fs.writeFileSync('dist/index.json', JSON.stringify(index, null, 2) + '\n', { flag: 'wx' });
   verified('dist/index.json', forkKeys);
@@ -337,7 +353,7 @@ async function publish() {
   console.log('Published ' + tag + ' from ' + source);
 }
 
-module.exports = { shouldPublish, dependencies, candidate, paused, sign, imageName, verified, validateTag, missingAssets, transferDraft };
+module.exports = { shouldPublish, publicationInput, dependencies, candidate, paused, sign, imageName, verified, validateTag, missingAssets, transferDraft };
 if (require.main === module) {
   assert.equal(env.GITHUB_REPOSITORY, repo);
   assert.equal(env.GITHUB_REF, 'refs/heads/' + branch);

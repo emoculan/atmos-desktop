@@ -1,0 +1,11 @@
+✔ an AppImage is known by its header, and where its image starts (4.229318ms)
+✔ what is read inside: listings, a .desktop, a manifest; links followed inside only; the icon chosen (7.752818ms)
+✔ through the real sandbox: an AppImage and a jar give their icon, name and version; the thumbnail keeps them (772.459898ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 3
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1073.935248

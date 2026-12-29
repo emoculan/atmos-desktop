@@ -1,0 +1,11 @@
+digest=38b92951172e62998d013fbf2f628fc1268d72571f21fe8224c7db3f3b2bd626
+format=arch
+desktop=0e52b2d5f2b2445d74375aecdcba1ad653122bed
+tree=f3b028ca1dfaeca322e3abe44ed7d0d58f178139
+sync=true
+publish=true
+version=2.0.27
+release=8689d49970a403928d9a454da04629f67cbc23d4
+::warning::Sync and release paused: https://github.com/emoculan/atmos-desktop/issues/13
+Verified fork baseline: 2.0.26+files.1
+Senkronizasyon ve yayın duraklatıldı: https://github.com/emoculan/atmos-desktop/issues/13

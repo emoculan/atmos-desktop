@@ -3,32 +3,58 @@
 set -euo pipefail
 src=$(cd "$(dirname "$0")/.." && pwd)
 out=$(realpath "${1:?output directory required}")
-base=https://github.com/samsaraserenade/atmos-desktop/releases/download/desktop-latest
+base=https://github.com/samsaraserenade/atmos-desktop/releases/download
 tmp=$(mktemp -d)
 trap 'rm -r -- "$tmp"' EXIT
 
 # A moving desktop-latest cannot switch the input between planning and packing.
-if [[ -n ${FILES_LOCAL_INPUT:-} ]]; then
-  cp "$FILES_LOCAL_INPUT/index.json" "$tmp/index.json"
-else
-  curl --proto '=https' -fsSL --retry 2 "$base/index.json" -o "$tmp/index.json"
-fi
-node "$src/verify-release.cjs" "$tmp/index.json" "$src/trusted-keys.json" > "$tmp/verified"
+node "$src/release/upstream.cjs" > "$tmp/verified"
 mapfile -t meta < "$tmp/verified"
-[[ ${meta[0]} == "$UPSTREAM_VERSION" && ${meta[2]} == "$UPSTREAM_DIGEST" ]]
+case ${meta[0]} in
+  appimage) input=base.AppImage ;;
+  arch) input=base.pkg.tar.zst ;;
+  *) exit 1 ;;
+esac
 if [[ -n ${FILES_LOCAL_INPUT:-} ]]; then
-  cp "$FILES_LOCAL_INPUT/base.AppImage" "$tmp/base.AppImage"
+  cp "$FILES_LOCAL_INPUT/$input" "$tmp/$input"
 else
-  curl --proto '=https' -fsSL --max-time 600 --retry 2 --max-filesize "${meta[3]}" \
-    "$base/${meta[1]}" -o "$tmp/base.AppImage"
+  curl --proto '=https' -fsSL --max-time 600 --retry 2 --max-filesize 1073741824 \
+    "$base/v$UPSTREAM_VERSION/${meta[1]}" -o "$tmp/$input"
 fi
-[[ $(stat -c %s "$tmp/base.AppImage") == "${meta[3]}" ]]
-printf '%s  %s\n' "$UPSTREAM_DIGEST" "$tmp/base.AppImage" | sha256sum -c -
-chmod +x "$tmp/base.AppImage"
-offset=$("$tmp/base.AppImage" --appimage-offset)
-[[ $offset =~ ^[1-9][0-9]+$ && $offset -lt ${meta[3]} ]]
-(cd "$tmp" && ./base.AppImage --appimage-extract > /dev/null)
+printf '%s  %s\n' "$UPSTREAM_DIGEST" "$tmp/$input" | sha256sum -c -
 root="$tmp/squashfs-root"
+if [[ ${meta[0]} == appimage ]]; then
+  [[ $(stat -c %s "$tmp/$input") == "${meta[2]}" ]]
+  chmod +x "$tmp/$input"
+  offset=$("$tmp/$input" --appimage-offset)
+  [[ $offset =~ ^[1-9][0-9]+$ && $offset -lt ${meta[2]} ]]
+  (cd "$tmp" && ./base.AppImage --appimage-extract > /dev/null)
+  head -c "$offset" "$tmp/$input" > "$tmp/runtime"
+else
+  # Extract just the bundled Electron tree. Never install the system package.
+  bsdtar -xf "$tmp/$input" --no-same-owner -C "$tmp" usr/lib/atmos/app
+  mv "$tmp/usr/lib/atmos/app" "$root"
+  [[ -x "$root/atmos" && $(realpath "$root/atmos") == "$root/atmos" ]]
+  mkdir -p "$root/usr/share/icons/hicolor/512x512/apps"
+  ln -s atmos "$root/AppRun"
+  ln -s usr/share/icons/hicolor/512x512/apps/atmos.png "$root/atmos.png"
+  ln -s atmos.png "$root/.DirIcon"
+  cat > "$root/atmos-files.desktop" <<'DESKTOP'
+[Desktop Entry]
+Type=Application
+Name=Atmos Files
+Exec=AppRun %U
+Icon=atmos
+Categories=System;FileManager;
+DESKTOP
+  if [[ -n ${FILES_LOCAL_INPUT:-} ]]; then
+    cp "$FILES_LOCAL_INPUT/runtime-x86_64" "$tmp/runtime"
+  else
+    curl --proto '=https' -fsSL --retry 2 --max-time 60 --max-filesize 2097152 \
+      https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64 -o "$tmp/runtime"
+  fi
+  printf '2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  %s\n' "$tmp/runtime" | sha256sum -c -
+fi
 app="$root/resources/app"
 [[ -d "$app/core" && $(realpath "$app/core") == "$app/core" ]]
 mv "$app/core" "$tmp/original-core"
@@ -58,9 +84,9 @@ node "$tmp/tools/scripts/build/files-folder-scan.cjs" "$app"
 cp "$tmp/tools/LICENSE" "$root/LICENSE.atmos"
 cp "$tmp/tools/NOTICE" "$root/NOTICE.atmos"
 cp "$tmp/tools/EXTENSION-EXCEPTION.md" "$root/"
-# Use the verified upstream runtime prefix with a fresh SquashFS payload.
+# Combine the verified runtime prefix with a fresh SquashFS payload.
 image="$out/Atmos-Files-$UPSTREAM_VERSION-linux-x64.AppImage"
-head -c "$offset" "$tmp/base.AppImage" > "$image"
+cp "$tmp/runtime" "$image"
 mksquashfs "$root" "$tmp/files.squashfs" -noappend -no-progress -processors 2 -all-root -comp gzip \
   -no-xattrs -all-time 1609459200 -mkfs-time 1609459200
 cat "$tmp/files.squashfs" >> "$image"

@@ -103,7 +103,8 @@ function makeWorld() {
 
   const prHead1 = '1'.repeat(40);
   const prHead2 = '2'.repeat(40);
-  writeJson(path.join(fixtures, 'index.json'), { core: { version: '2.0.26' } });
+  const publishUpstream = signedChannel(path.join(home, '.local/lib/atmos-upstream-watch'), fixtures, false);
+  publishUpstream('2.0.26');
   writeJson(path.join(fixtures, 'prs.json'), [{
     number: 1,
     title: 'First test PR',
@@ -151,6 +152,8 @@ const endpoint = args.find(arg => arg.includes('repos/')) || '';
 let file = null;
 let match;
 if (/\\/pulls\\?/.test(endpoint)) file = 'prs.json';
+else if (endpoint.includes('/actions/workflows/atmos-files.yml/runs?')) file = 'runs.json';
+else if (endpoint.includes('/issues?')) file = 'issues.json';
 else if ((match = endpoint.match(/issues\\/(\\d+)\\/comments/))) file = 'pr-' + match[1] + '-comments.json';
 else if ((match = endpoint.match(/pulls\\/(\\d+)\\/comments/))) file = 'pr-' + match[1] + '-review-comments.json';
 else if ((match = endpoint.match(/pulls\\/(\\d+)\\/reviews/))) file = 'pr-' + match[1] + '-reviews.json';
@@ -184,7 +187,7 @@ if (process.env.FAKE_SYSTEMCTL_FAIL === '1') { console.error('systemctl: fake fa
 `, { mode: 0o755 });
 
   return {
-    dir, home, data, configHome, bin, fixtures, logs, origin, upstream, seed,
+    dir, home, data, configHome, bin, fixtures, logs, origin, upstream, seed, publishUpstream,
     gitConfig, seedEnv, baseSha, devSha, upstreamSha, prHead1, prHead2,
     dataDir: path.join(data, 'atmos-upstream-watch'),
     notifyLog: path.join(logs, 'notify.jsonl'),
@@ -217,6 +220,101 @@ function notifications(world) {
 function systemctlCalls(world) {
   return readLines(world.systemctlLog).map(line => JSON.parse(line));
 }
+
+function signedChannel(data, fixtures, fork) {
+  const crypto = require('node:crypto');
+  const { sign, imageName } = require('../atmos-files-standalone/release/pipeline.cjs');
+  const { keyIdFor, canonicalJson } = require('../atmos-files-standalone/verify-release.cjs');
+  fs.mkdirSync(data, { recursive: true });
+  if (fork) fs.writeFileSync(path.join(data, 'fork-channel'), '');
+  fs.copyFileSync(path.join(root, '../verify-release.cjs'), path.join(data, 'verify-release.cjs'));
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+  writeJson(path.join(data, fork ? 'fork-keys.json' : 'trusted-keys.json'), { keys: [{ id: keyIdFor(publicKey), algorithm: 'ed25519',
+    release: true, publicKey: publicKey.export({ format: 'der', type: 'spki' }).toString('base64') }] });
+  return version => {
+    if (!fork) {
+      const body = { format: 1, name: 'Atmos', packages: [], core: { version, commit: 'a'.repeat(40) } };
+      return writeJson(path.join(fixtures, 'index.json'), { ...body, keyId: keyIdFor(publicKey),
+        signature: crypto.sign(null, Buffer.from(canonicalJson(body)), privateKey).toString('base64') });
+    }
+    const file = path.join(fixtures, imageName(version));
+    fs.writeFileSync(file, 'test');
+    const doc = sign(file, version, 'a'.repeat(64), 'b'.repeat(40), 'c'.repeat(40), 'd'.repeat(40), privateKey);
+    writeJson(path.join(fixtures, 'index.json'), doc);
+  };
+}
+
+test('untrusted fork versions cannot poison the baseline or trigger a service', t => {
+  const world = makeWorld();
+  t.after(() => fs.rmSync(world.dir, { recursive: true, force: true }));
+  const publish = signedChannel(path.join(world.data, 'atmos-files'), world.fixtures, true);
+  writeJson(path.join(world.fixtures, 'runs.json'), { workflow_runs: [
+    { event: 'schedule', id: 1, status: 'completed', conclusion: 'success', created_at: new Date().toISOString() },
+  ] });
+  writeJson(path.join(world.fixtures, 'issues.json'), [[]]);
+  publish('2.0.26');
+  assert.equal(runWatch(world).status, 0);
+  writeJson(path.join(world.fixtures, 'index.json'), { core: { version: '9.0.0+files.1' } });
+  assert.equal(runWatch(world).status, 0);
+  assert.deepEqual(systemctlCalls(world), []);
+  assert.equal(state(world).release.version, '2.0.26+files.1');
+  assert.equal(notifications(world).length, 1);
+  publish('2.0.27');
+  assert.equal(runWatch(world).status, 0);
+  assert.equal(runWatch(world).status, 0);
+  assert.equal(systemctlCalls(world).length, 1);
+  assert.equal(notifications(world).length, 1);
+  publish('2.0.28');
+  fs.writeFileSync(path.join(world.data, 'atmos-files/VERSION'), '2.0.28+files.1\n');
+  assert.equal(runWatch(world).status, 0);
+  assert.equal(systemctlCalls(world).length, 1, 'independent timer already installed the release');
+});
+
+test('stale schedules, failed runs and bot stops alert independently of release changes', t => {
+  const world = makeWorld();
+  t.after(() => fs.rmSync(world.dir, { recursive: true, force: true }));
+  signedChannel(path.join(world.data, 'atmos-files'), world.fixtures, true)('2.0.26');
+  const now = new Date().toISOString();
+  const stale = new Date(Date.now() - 3 * 3600000).toISOString();
+  const run = { id: 17, event: 'schedule', created_at: now, status: 'completed', conclusion: 'success' };
+  const check = (runs, issues = []) => {
+    writeJson(path.join(world.fixtures, 'runs.json'), { workflow_runs: runs });
+    writeJson(path.join(world.fixtures, 'issues.json'), [issues]);
+    const result = runWatch(world);
+    assert.equal(result.status, 0, result.stderr);
+    return notifications(world).map(n => n.join('\n'));
+  };
+  const old = [{ ...run, id: 18, event: 'workflow_dispatch' }, { ...run, created_at: stale }];
+  assert.match(check(old)[0], /zamanlanmış/i);
+  assert.equal(check(old).length, 1);
+  assert.equal(check([run]).length, 1);
+  assert.deepEqual(state(world).lastRun.errors, []);
+  assert.match(check([{ ...run, conclusion: 'failure' }])[1], /actions\/runs\/17/);
+  const issue = { number: 23, user: { login: 'github-actions[bot]' }, body: '<!-- atmos-files-pipeline-stop -->' };
+  assert.match(check([run], [issue])[2], /issues\/23/);
+  assert.match(summary(world), /issues\/23/);
+  assert.equal(check([run], [{ ...issue, user: { login: 'other' } }]).length, 3);
+  assert.deepEqual(state(world).lastRun.errors, []);
+  assert.equal(check([]).length, 4);
+  assert.match(check([{ ...run, event: 'workflow_dispatch' }, { ...run, status: 'queued', conclusion: null },
+    { ...run, created_at: stale }])[4], /tamamlan/i);
+  assert.equal(check([run]).length, 5);
+  assert.deepEqual(state(world).lastRun.errors, []);
+  assert.deepEqual(systemctlCalls(world), []);
+});
+
+test('a rollback or nonstable index never starts the update service', t => {
+  const world = makeWorld();
+  t.after(() => fs.rmSync(world.dir, { recursive: true, force: true }));
+  assert.equal(runWatch(world).status, 0);
+  for (const version of ['2.0.9', '2.0.27-rc.1', '2.0.26', 'bogus', '9.0.0']) {
+    if (version === '9.0.0') writeJson(path.join(world.fixtures, 'index.json'), { core: { version } });
+    else world.publishUpstream(version);
+    assert.equal(runWatch(world).status, 0);
+    assert.deepEqual(systemctlCalls(world), []);
+    assert.equal(state(world).release.version, '2.0.26');
+  }
+});
 
 function summary(world) {
   return fs.readFileSync(path.join(world.dataDir, 'summary.md'), 'utf8');
@@ -295,10 +393,12 @@ printf '%s\\n' "$*" >> "${systemctlLog}"
     const installed = spawnSync('bash', [installer], { encoding: 'utf8', env, timeout: 30000 });
     assert.strictEqual(installed.status, 0, installed.stderr);
     const installedBin = path.join(home, '.local', 'bin', 'atmos-upstream-watch');
+    const helpers = ['verify-release.cjs', 'trusted-keys.json'].map(name =>
+      path.join(home, '.local/lib/atmos-upstream-watch', name));
     const dataDir = path.join(dataHome, 'atmos-upstream-watch');
     const service = path.join(configHome, 'systemd', 'user', 'atmos-upstream-watch.service');
     const timer = path.join(configHome, 'systemd', 'user', 'atmos-upstream-watch.timer');
-    for (const file of [installedBin, service, timer]) assert.ok(fs.existsSync(file), `installed ${file}`);
+    for (const file of [installedBin, service, timer, ...helpers]) assert.ok(fs.existsSync(file), `installed ${file}`);
     assert.ok(fs.existsSync(dataDir), 'data directory created');
     assert.ok(fs.statSync(installedBin).mode & 0o111, 'installed watcher is executable');
     const serviceText = fs.readFileSync(service, 'utf8');
@@ -311,7 +411,7 @@ printf '%s\\n' "$*" >> "${systemctlLog}"
     fs.writeFileSync(path.join(dataDir, 'marker'), 'keep\n');
     const uninstalled = spawnSync('bash', [installer, '--uninstall'], { encoding: 'utf8', env, timeout: 30000 });
     assert.strictEqual(uninstalled.status, 0, uninstalled.stderr);
-    for (const file of [installedBin, service, timer]) assert.ok(!fs.existsSync(file), `removed ${file}`);
+    for (const file of [installedBin, service, timer, ...helpers]) assert.ok(!fs.existsSync(file), `removed ${file}`);
     assert.ok(fs.existsSync(path.join(dataDir, 'marker')), 'uninstall keeps data');
     const calls = readLines(systemctlLog);
     assert.ok(calls.some(line => line.includes('disable --now atmos-upstream-watch.timer')), 'timer disabled');
@@ -383,7 +483,7 @@ test('baseline syncs fast-forward, detects conflict, suppresses repeats and trig
     // New upstream commit (same conflict path, so conflict notification stays deduplicated),
     // new release, PR merge + new comments/review/CI change, and a new PR.
     const nextUpstreamSha = addUpstreamCommit(world, 'later.txt', 'later\n', 'upstream three');
-    writeJson(path.join(world.fixtures, 'index.json'), { core: { version: '2.0.27' } });
+    world.publishUpstream('2.0.27');
     writeJson(path.join(world.fixtures, 'prs.json'), [
       {
         number: 2,
@@ -691,7 +791,7 @@ test('failed update-service start is retried on the next run and error notificat
     const baseline = runWatch(world);
     assert.strictEqual(baseline.status, 0, baseline.stderr);
     assert.deepEqual(systemctlCalls(world), []);
-    writeJson(path.join(world.fixtures, 'index.json'), { core: { version: '2.0.27' } });
+    world.publishUpstream('2.0.27');
 
     const failed = runWatch(world, { FAKE_SYSTEMCTL_FAIL: '1' });
     assert.strictEqual(failed.status, 0, failed.stderr);
