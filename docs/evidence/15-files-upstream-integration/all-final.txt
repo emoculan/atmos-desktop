@@ -1,0 +1,60 @@
+── test:core
+﹣ Atmos Browser's own table (its panel's keys) agrees with Core's (its pages' keys) (0.102516ms) # Atmos Browser isn’t here
+﹣ through the real sandbox: an AppImage and a jar give their icon, name and version; the thumbnail keeps them (1.153848ms) # bwrap, ffmpeg, squashfs-tools or bsdtar missing
+ℹ tests 1303
+ℹ suites 0
+ℹ pass 1301
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 2
+ℹ todo 0
+ℹ duration_ms 12886.88165
+── test:permissions
+ℹ tests 11
+ℹ suites 0
+ℹ pass 11
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 55.088103
+── test:build
+ℹ tests 33
+ℹ suites 0
+ℹ pass 33
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 974.608918
+── test:sdk
+ℹ tests 32
+ℹ suites 0
+ℹ pass 32
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 865.277127
+── test:linux
+ℹ tests 181
+ℹ suites 0
+ℹ pass 181
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 16194.580509
+── test:compositor
+── look
+11 tests, 0 failed
+── apps
+10 tests, 0 failed
+── Summary
+  ok    test:core
+  ok    test:permissions
+  ok    test:build
+  ok    test:sdk
+  ok    test:linux
+  ok    test:compositor
+All 6 suites passed.
