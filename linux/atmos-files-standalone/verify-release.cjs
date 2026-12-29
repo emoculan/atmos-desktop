@@ -77,24 +77,42 @@ function main() {
   } catch (error) {
     fail(`cannot read index or trusted keys: ${error.message}`);
   }
+  verifyIndex(index, keysDoc);
+  if (process.argv[4] === '--upstream-index') {
+    if (index.name !== 'Atmos' || !/^[a-f0-9]{40}$/.test(index.core.commit)) fail('unexpected upstream index');
+    console.log(index.core.version);
+    return;
+  }
+  const installer = appImage(index.core);
+  if (!installer) fail('index.json lists no safe Linux x64 AppImage');
+  if (process.argv[4] === '--fork-current') {
+    checkFork(index, process.argv[5], installer.file);
+  }
+  console.log(index.core.version.trim());
+  console.log(installer.file);
+  console.log(installer.sha256);
+  console.log(String(installer.size));
+}
+
+function verifyIndex(index, keysDoc) {
   if (!index || typeof index !== 'object' || index.format !== 1 || !Array.isArray(index.packages)) {
-    fail('index.json has an unsupported format');
+    throw Error('index.json has an unsupported format');
   }
   if (typeof index.keyId !== 'string' || typeof index.signature !== 'string') {
-    fail('index.json is not signed');
+    throw Error('index.json is not signed');
   }
   const trusted = Array.isArray(keysDoc?.keys) ? keysDoc.keys.find(key => key && key.id === index.keyId) : null;
   if (!trusted || trusted.revoked === true || trusted.release !== true || trusted.algorithm !== 'ed25519' || typeof trusted.publicKey !== 'string') {
-    fail('index.json is not signed with a trusted release key');
+    throw Error('index.json is not signed with a trusted release key');
   }
 
   let publicKey;
   try {
     publicKey = crypto.createPublicKey({ key: Buffer.from(trusted.publicKey, 'base64'), format: 'der', type: 'spki' });
   } catch (error) {
-    fail(`trusted key cannot be read: ${error.message}`);
+    throw Error(`trusted key cannot be read: ${error.message}`);
   }
-  if (keyIdFor(publicKey) !== trusted.id) fail('trusted key id does not match its public key');
+  if (keyIdFor(publicKey) !== trusted.id) throw Error('trusted key id does not match its public key');
 
   const { keyId: _keyId, signature, ...body } = index;
   let verified = false;
@@ -103,28 +121,25 @@ function main() {
   } catch {
     verified = false;
   }
-  if (!verified) fail('index signature does not match');
+  if (!verified) throw Error('index signature does not match');
 
   const core = index.core;
-  if (!core || typeof core !== 'object' || !validVersion(core.version)) fail('index has no valid core version');
+  if (!core || typeof core !== 'object' || !validVersion(core.version)) throw Error('index has no valid core version');
+  return publicKey;
+}
+
+function appImage(core) {
   const installers = Array.isArray(core.installers) ? core.installers.slice(0, 8) : [];
-  const installer = installers.find(item => {
+  return installers.find(item => {
     if (!item || typeof item !== 'object') return false;
     if (item.platform !== 'linux' || item.arch !== 'x64') return false;
     if (typeof item.file !== 'string' || !APPIMAGE_NAME.test(item.file) || item.file.includes('..')) return false;
     if (!Number.isInteger(item.size) || item.size <= 0 || item.size > MAX_INSTALLER_BYTES) return false;
     return typeof item.sha256 === 'string' && /^[0-9a-f]{64}$/.test(item.sha256);
   });
-  if (!installer) fail('index.json lists no safe Linux x64 AppImage');
-
-  if (process.argv[4] === '--fork-current') {
-    try { checkFork(index, process.argv[5], installer.file); } catch (error) { fail(error.message); }
-  }
-  console.log(core.version.trim());
-  console.log(installer.file);
-  console.log(installer.sha256);
-  console.log(String(installer.size));
 }
 
-module.exports = { canonicalJson, keyIdFor, checkFork };
-if (require.main === module) main();
+module.exports = { canonicalJson, keyIdFor, checkFork, verifyIndex, appImage };
+if (require.main === module) {
+  try { main(); } catch (error) { fail(error.message); }
+}

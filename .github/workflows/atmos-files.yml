@@ -29,6 +29,7 @@ jobs:
       release: ${{ steps.plan.outputs.release }}
       version: ${{ steps.plan.outputs.version }}
       digest: ${{ steps.plan.outputs.digest }}
+      format: ${{ steps.plan.outputs.format }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -49,6 +50,7 @@ jobs:
     env:
       DESKTOP: ${{ needs.plan.outputs.desktop }}
       SOURCE_TREE: ${{ needs.plan.outputs.tree }}
+      RELEASE_COMMIT: ${{ needs.plan.outputs.release }}
       UPSTREAM_VERSION: ${{ needs.plan.outputs.version }}
       UPSTREAM_DIGEST: ${{ needs.plan.outputs.digest }}
     outputs:
@@ -62,7 +64,7 @@ jobs:
         run: |
           node "$PIPELINE" reproduce
           sudo apt-get update -qq
-          sudo apt-get install -y squashfs-tools
+          sudo apt-get install -y squashfs-tools libarchive-tools
           mkdir dist
           bash linux/atmos-files-standalone/release/build.sh dist
           echo "digest=$(sha256sum dist/*.AppImage | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
@@ -165,6 +167,7 @@ jobs:
       SOURCE_SHA: ${{ needs.integrate.outputs.source }}
       SOURCE_TREE: ${{ needs.plan.outputs.tree }}
       TESTED_DIGEST: ${{ needs.package.outputs.digest }}
+      UPSTREAM_FORMAT: ${{ needs.plan.outputs.format }}
       UPSTREAM_VERSION: ${{ needs.plan.outputs.version }}
       UPSTREAM_DIGEST: ${{ needs.plan.outputs.digest }}
       RELEASE_COMMIT: ${{ needs.plan.outputs.release }}

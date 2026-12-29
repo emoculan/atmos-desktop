@@ -44,6 +44,8 @@ function devBranchCandidates() {
   return [...new Set(values)];
 }
 
+const filesDir = path.join(XDG_DATA_HOME, 'atmos-files');
+const forkChannel = fs.existsSync(path.join(filesDir, 'fork-channel'));
 const CONFIG = {
   dataDir: process.env.ATMOS_WATCH_DATA_DIR || path.join(XDG_DATA_HOME, 'atmos-upstream-watch'),
   originUrl: process.env.ATMOS_WATCH_ORIGIN_URL || 'https://github.com/emoculan/atmos-desktop.git',
@@ -54,11 +56,12 @@ const CONFIG = {
   devBranches: devBranchCandidates(),
   updateService: process.env.ATMOS_WATCH_UPDATE_SERVICE || 'atmos-files-update.service',
   releaseIndexUrl: process.env.ATMOS_WATCH_RELEASE_INDEX_URL ||
-    (fs.existsSync(path.join(XDG_DATA_HOME, 'atmos-files', 'fork-channel'))
+    (forkChannel
       ? 'https://github.com/emoculan/atmos-desktop/releases/latest/download/index.json'
       : 'https://github.com/samsaraserenade/atmos-desktop/releases/download/desktop-latest/index.json'),
   notify: envBool('ATMOS_WATCH_NOTIFY', true),
   errorCooldownMs: envNumber('ATMOS_WATCH_ERROR_COOLDOWN_SEC', 6 * 60 * 60) * 1000,
+  workflowMaxAgeMs: envNumber('ATMOS_WATCH_WORKFLOW_MAX_AGE_SEC', 2 * 60 * 60) * 1000,
   fullPrRefreshMs: envNumber('ATMOS_WATCH_FULL_PR_REFRESH_SEC', 24 * 60 * 60) * 1000,
   cmdTimeoutMs: envNumber('ATMOS_WATCH_CMD_TIMEOUT_MS', 90000),
   pushTimeoutMs: envNumber('ATMOS_WATCH_PUSH_TIMEOUT_MS', 120000),
@@ -557,6 +560,11 @@ function checkConflict(identity, upstreamSha, previousConflict, errors, events) 
   };
 }
 
+function versionParts(version) {
+  const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\+files\.([1-9]\d*))?$/.exec(version);
+  return match && match.slice(1).map(n => BigInt(n || 0));
+}
+
 function checkRelease(previousRelease, errors, events) {
   const response = runCmd('curl', ['-fsSL', '--max-time', '20', CONFIG.releaseIndexUrl], { timeout: 30000 });
   if (!response.ok) {
@@ -570,10 +578,33 @@ function checkRelease(previousRelease, errors, events) {
     errors.push({ source: 'release', message: 'index.json geçerli JSON değil' });
     return previousRelease || null;
   }
-  const version = String(data && data.core && data.core.version || '').trim();
-  if (!version) {
-    errors.push({ source: 'release', message: 'index.json içinde core.version bulunamadı' });
+  const version = data?.core?.version;
+  const parts = typeof version === 'string' && version.length <= 100 && versionParts(version);
+  if (!parts) {
+    errors.push({ source: 'release', message: 'index.json içinde geçerli kararlı sürüm bulunamadı' });
     return previousRelease || null;
+  }
+  const versionFile = path.join(filesDir, 'VERSION');
+  const installed = fs.existsSync(versionFile) ? fs.readFileSync(versionFile, 'utf8').trim() : 'none';
+  const verifierDir = forkChannel ? filesDir : path.join(HOME, '.local/lib/atmos-upstream-watch');
+  const index = path.join(CONFIG.dataDir, 'pending-index.json');
+  try {
+    atomicWrite(index, response.stdout);
+    const args = forkChannel ? ['--fork-current', installed] : ['--upstream-index'];
+    const result = runCmd(process.execPath, [path.join(verifierDir, 'verify-release.cjs'), index,
+      path.join(verifierDir, forkChannel ? 'fork-keys.json' : 'trusted-keys.json'), ...args]);
+    if (!result.ok) {
+      errors.push({ source: 'release', message: `Sürüm doğrulanamadı: ${cmdFailure(result)}` });
+      return previousRelease || null;
+    }
+  } finally {
+    fs.rmSync(index, { force: true });
+  }
+  const old = previousRelease && versionParts(previousRelease.version);
+  const first = old && parts.findIndex((n, i) => n !== old[i]);
+  if (old && first >= 0 && parts[first] < old[first]) {
+    errors.push({ source: 'release', message: `Eski sürüm reddedildi: ${previousRelease.version} → ${version}` });
+    return previousRelease;
   }
   const checkedAt = nowIso();
   if (!previousRelease) {
@@ -593,6 +624,12 @@ function checkRelease(previousRelease, errors, events) {
     appendLog('INFO', text);
   }
   if (next.triggeredVersion !== version) {
+    if (version === installed) {
+      next.triggeredVersion = version;
+      next.triggerState = 'already-installed';
+      delete next.lastTriggerError;
+      return next;
+    }
     const started = runCmd('systemctl', ['--user', '--no-block', 'start', CONFIG.updateService]);
     if (started.ok) {
       next.triggeredVersion = version;
@@ -611,6 +648,42 @@ function checkRelease(previousRelease, errors, events) {
     }
   }
   return next;
+}
+
+// The scheduled job cannot report its own absence. A manual run must not
+// mask a stalled schedule, and a successful paused plan is not a recovery.
+function checkWorkflow(errors) {
+  const repo = 'emoculan/atmos-desktop';
+  const url = `https://github.com/${repo}`;
+  const workflow = 'actions/workflows/atmos-files.yml';
+  const problem = message => {
+    errors.push({ source: 'Atmos Files workflow', message });
+    return message;
+  };
+  try {
+    const issues = ghApi(`repos/${repo}/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100`,
+      { paginate: true, slurp: true });
+    const stop = issues.find(i => !i.pull_request && i.user?.login === 'github-actions[bot]' &&
+      i.body?.startsWith('<!-- atmos-files-pipeline-stop -->'));
+    if (stop) return problem(`Senkronizasyon ve yayın duraklatıldı: ${url}/issues/${stop.number}`);
+    const { workflow_runs: runs } = ghApi(`repos/${repo}/${workflow}/runs?branch=atmos-files&per_page=100`);
+    const scheduled = runs.find(r => r.event === 'schedule');
+    const completed = runs.find(r => r.status === 'completed');
+    if (completed && completed.conclusion !== 'success') {
+      return problem(`Son çalışma başarısız (${completed.conclusion}): ${url}/actions/runs/${completed.id}`);
+    }
+    const cutoff = Date.now() - CONFIG.workflowMaxAgeMs;
+    if (!(Date.parse(scheduled?.created_at) >= cutoff)) {
+      return problem(`Zamanlanmış çalışma gecikti. Son kayıt: ${scheduled?.created_at || 'yok'}. ${url}/${workflow}`);
+    }
+    const finished = runs.find(r => r.event === 'schedule' && r.status === 'completed');
+    if (!(Date.parse(finished?.updated_at || finished?.created_at) >= cutoff)) {
+      return problem(`Yakın zamanda tamamlanan zamanlanmış çalışma yok: ${url}/${workflow}`);
+    }
+    return `Son zamanlanmış çalışma: ${localTime(scheduled.created_at)} (${scheduled.conclusion || scheduled.status})`;
+  } catch (error) {
+    return problem(`Durum alınamadı: ${clean(error.message, 250)}`);
+  }
 }
 
 function ghApi(endpoint, { paginate = false, slurp = false } = {}) {
@@ -996,6 +1069,7 @@ function buildSummary(state) {
   lines.push(`- Tetikleyici durumu: ${release.triggerState || 'yok'}${release.lastTriggeredAt ? ` (${localTime(release.lastTriggeredAt)})` : ''}`);
   if (release.lastTriggerError) lines.push(`- Son tetikleme hatası: ${release.lastTriggerError}`);
   lines.push(`- Güncelleme servisi: ${CONFIG.updateService} (yalnız baseline sonrası yeni sürümde başlatılır)`);
+  if (state.workflow) lines.push(`- Atmos Files workflow: ${state.workflow}`);
   lines.push('');
   lines.push('## Yerel atmos-files çatışma kontrolü');
   const preference = CONFIG.devBranches.map(branch => `origin/${branch}`).join(' → ');
@@ -1228,6 +1302,7 @@ function runOnce() {
       ? checkConflict(identity, upstreamSha, state.conflict || null, errors, events)
       : (state.conflict || null);
     const nextRelease = checkRelease(state.release || null, errors, events);
+    const workflow = forkChannel ? checkWorkflow(errors) : null;
     const prResult = checkPrs({
       prs: state.prs || {},
       prsInitialized: state.prsInitialized || false,
@@ -1251,6 +1326,7 @@ function runOnce() {
       sync: nextSync || state.sync || null,
       conflict: nextConflict || state.conflict || null,
       release: nextRelease || state.release || null,
+      workflow,
       prs: prResult.prs,
       prsInitialized: prResult.prsInitialized,
       prsCheckedAt: prResult.prsCheckedAt,

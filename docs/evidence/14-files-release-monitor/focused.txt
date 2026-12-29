@@ -1,0 +1,46 @@
+✔ the standalone AppImage patch leaves the fork intact and rejects an unrecognised opener (1249.724958ms)
+✔ the first release and only newer upstream versions need a build (82.638914ms)
+✔ a signed stable core identifies the release without any installer records (443.573411ms)
+✔ Arch input requires a signed versioned x86_64 checksum; aliases cannot override it (31.268713ms)
+✔ published Arch bytes are checked even on a no-op and a new format cannot cause a rebuild (24.104964ms)
+✔ open stop issues and unreported failures block, closing acknowledges a failure (2.142542ms)
+✔ the upstream runtime may carry extra packages but must satisfy the fork runtime (0.878417ms)
+✔ signed fork index binds both commits, the tree, immutable filename and bytes (1278.118033ms)
+✔ merge candidates include both lines of development and reject conflicts or workflow edits (2284.475937ms)
+✔ never retarget an existing tag and resume only matching bot drafts (1.201243ms)
+✔ use the create response ID through stale reads without repeating writes (0.793269ms)
+✔ resume a partial bot draft only by ID, rejecting replacement and stale reads (0.9442ms)
+✔ the launcher, runner and D-Bus service are syntactically valid (1540.931939ms)
+✔ install.sh renders the desktop entry, D-Bus service, systemd unit and patches into a temporary home (128.453458ms)
+✔ atmos-files --fg clears AppImage variables and hands paths to the installed version (159.561369ms)
+✔ verify-release.cjs accepts a trusted signature and rejects tampering or revoked keys (964.172244ms)
+✔ verify-candidate.cjs gates AppImage and BitLocker behavior (816.295423ms)
+✔ update verifies the signed index and SHA-256, gates candidate behavior, switches and keeps rollback (2153.463127ms)
+✔ each verified fork release notifies once even with identical Files content (4723.837932ms)
+✔ update skips when another update holds the lock (2250.298854ms)
+✔ update fails closed and notifies on signature, SHA-256 and candidate behavior failures (3441.585302ms)
+✔ same-version --force uses unique directories and keeps running and previous versions (8927.021668ms)
+✔ activation failures roll back current, VERSION and temporary files (6358.367564ms)
+✔ rollback uses the same lock as update and restores on activation failure (3337.862136ms)
+✔ the real BitLocker patch applies to the 2.0.26 upstream tree and passes behavior checks (130.054318ms)
+✔ untrusted fork versions cannot poison the baseline or trigger a service (12037.37996ms)
+✔ stale schedules, failed runs and bot stops alert independently of release changes (19893.741696ms)
+✔ a rollback or nonstable index never starts the update service (2518.514615ms)
+✔ watcher, installer and templates are syntactically valid and hardened (23.037656ms)
+✔ install.sh renders and removes units in a temporary home without touching real systemd (40.778193ms)
+✔ a Files commit syncs silently without a package; a changed conflict still alerts (866.697143ms)
+✔ baseline syncs fast-forward, detects conflict, suppresses repeats and triggers update only after baseline (1205.135658ms)
+✔ open PR CI changes are detected without PR metadata changes and slurped check-run pages are flattened (748.255501ms)
+✔ watcher lock skips fresh incomplete and live old locks without breaking them and recovers stale locks (1012.75695ms)
+✔ origin sync refuses non-fast-forward divergence and reports it once (902.663505ms)
+✔ wrong origin repository is never pushed and the repeated error is throttled (604.394384ms)
+✔ origin/atmos-files is preferred when it exists and feat/atmos-files is the fallback (1196.240716ms)
+✔ failed update-service start is retried on the next run and error notification is not repeated (1202.508547ms)
+ℹ tests 38
+ℹ suites 0
+ℹ pass 38
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 42604.127955

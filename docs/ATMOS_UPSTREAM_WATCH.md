@@ -14,15 +14,25 @@ değiştirmez.
 |---|---|---|
 | `samsaraserenade/atmos-desktop` `desktop` | Özel bare önbellekte `git fetch` | Commitleri sessizce kaydeder; güvenliyse `origin/desktop` dalını ilerletir |
 | `origin` = `emoculan/atmos-desktop` `desktop` | Depo kimliği + `merge-base --is-ancestor` | Yalnız doğru depo ve fast-forward ise push; değilse dokunmaz ve bir kez bildirir |
-| Seçili kanalın `index.json` dosyasındaki `core.version` | `curl` + JSON | İlk kontrolden sonra sürüm değişince `atmos-files-update.service` başlatır |
+| Seçili kanalın `index.json` dosyasındaki `core.version` | Kanalın imzası, kararlı sürüm ve fork paket kimliği | İlk kontrolden sonra daha yeni, henüz kurulmamış sürümde `atmos-files-update.service` başlatır |
+| Fork kanalında `atmos-files.yml` | GitHub Actions çalışma geçmişi ve botun açık durdurma kaydı | Gecikme, başarısız çalışma ve duraklamayı masaüstünde bildirir |
 | `origin/atmos-files` ↔ upstream `desktop` (yoksa `origin/feat/atmos-files`) | `git merge-tree --write-tree --name-only` (bare önbellekte) | Çatışma dosyalarını bildirir; kendi kendine merge etmez |
 | `emoculan/atmos-desktop` PR'ları | GitHub API (`gh api`) | PR ve CI olaylarını sessizce kaydeder |
 
 İlk çalışma bir **baseline**'dır: mevcut commit, sürüm ve PR/yorum/review
 kimlikleri kaydedilir; güncelleme servisi tetiklenmez. Yeni sürüm ancak
-baseline'daki sürümden farklıysa `systemctl --user --no-block start
+son görülen kararlı sürümden büyükse `systemctl --user --no-block start
 atmos-files-update.service` ile başlatılır. Tetikleme başarısız olursa sonraki
 turda yeniden denenir; aynı hata kısa süre içinde tekrar bildirilmez.
+
+Fork kanalında izleyici her turda son zamanlanmış çalışmayı ve son tamamlanan
+çalışmayı kontrol eder. **İki saat** boyunca zamanlanmış çalışma başlamazsa
+veya zamanlanmış çalışmalardan hiçbiri tamamlanmazsa uyarı verir. Eşik saniye cinsinden
+`ATMOS_WATCH_WORKFLOW_MAX_AGE_SEC` ile ayarlanabilir. Elle çalıştırma
+zamanlayıcının gecikmesini gizlemez. Başarısız sonuç ve botun açık durdurma
+kaydı için süre beklenmez. Uyarıda ilgili GitHub bağlantısı bulunur.
+Bilgisayar kapalıyken kontrol yapılamaz; izleyici açılıştan sonraki turda
+güncel durumu kontrol eder. Bu kontrol GitHub'da iş başlatmaz.
 
 ## Çalışma biçimi
 
@@ -72,6 +82,7 @@ turda yeniden denenir; aynı hata kısa süre içinde tekrar bildirilmez.
 | Yol | Kaynak |
 |---|---|
 | `~/.local/bin/atmos-upstream-watch` | `linux/atmos-files-standalone/upstream-watch/atmos-upstream-watch` |
+| `~/.local/lib/atmos-upstream-watch/` | Upstream imzası için `verify-release.cjs` ve `trusted-keys.json`; fork kanalı kurulu güncelleyicinin doğrulayıcısını ve `fork-keys.json` dosyasını kullanır |
 | `~/.config/systemd/user/atmos-upstream-watch.service` | `templates/atmos-upstream-watch.service.in` |
 | `~/.config/systemd/user/atmos-upstream-watch.timer` | `templates/atmos-upstream-watch.timer` |
 | `~/.local/share/atmos-upstream-watch/summary.md` | kalıcı okunabilir özet |
