@@ -1,0 +1,38 @@
+red.txt:✖ each verified fork release notifies once even with identical Files content (248.990084ms)
+red.txt:✖ same-version --force uses unique directories and keeps running and previous versions (756.276444ms)
+red.txt:✖ a Files commit syncs silently without a package; a changed conflict still alerts (773.938267ms)
+red.txt:✖ baseline syncs fast-forward, detects conflict, suppresses repeats and triggers update only after baseline (1104.143722ms)
+red.txt:✖ open PR CI changes are detected without PR metadata changes and slurped check-run pages are flattened (506.337036ms)
+red.txt:✖ origin/atmos-files is preferred when it exists and feat/atmos-files is the fallback (531.171669ms)
+red.txt:✖ failed update-service start is retried on the next run and error notification is not repeated (570.442832ms)
+red.txt:ℹ tests 23
+red.txt:ℹ suites 0
+red.txt:ℹ pass 15
+red.txt:ℹ fail 7
+red.txt:ℹ cancelled 0
+red.txt:ℹ skipped 1
+red.txt:ℹ todo 0
+red.txt:ℹ duration_ms 7456.654547
+red.txt:✖ failing tests:
+red.txt:✖ each verified fork release notifies once even with identical Files content (248.990084ms)
+red.txt:✖ same-version --force uses unique directories and keeps running and previous versions (756.276444ms)
+red.txt:✖ a Files commit syncs silently without a package; a changed conflict still alerts (773.938267ms)
+red.txt:✖ baseline syncs fast-forward, detects conflict, suppresses repeats and triggers update only after baseline (1104.143722ms)
+red.txt:✖ open PR CI changes are detected without PR metadata changes and slurped check-run pages are flattened (506.337036ms)
+red.txt:✖ origin/atmos-files is preferred when it exists and feat/atmos-files is the fallback (531.171669ms)
+red.txt:✖ failed update-service start is retried on the next run and error notification is not repeated (570.442832ms)
+device-red.txt:✖ each verified fork release notifies once even with identical Files content (433.290673ms)
+device-red.txt:✖ a Files commit syncs silently without a package; a changed conflict still alerts (561.27492ms)
+device-red.txt:ℹ tests 2
+device-red.txt:ℹ suites 0
+device-red.txt:ℹ pass 0
+device-red.txt:ℹ fail 2
+device-red.txt:ℹ cancelled 0
+device-red.txt:ℹ skipped 0
+device-red.txt:ℹ todo 0
+device-red.txt:ℹ duration_ms 598.797384
+device-red.txt:✖ failing tests:
+device-red.txt:✖ each verified fork release notifies once even with identical Files content (433.290673ms)
+device-red.txt:  1 !== 2
+device-red.txt:✖ a Files commit syncs silently without a package; a changed conflict still alerts (561.27492ms)
+device-red.txt:      'Atmos Files: 1 yeni commit',

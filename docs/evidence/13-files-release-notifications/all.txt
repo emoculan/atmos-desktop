@@ -1,0 +1,136 @@
+── test:core
+﹣ Atmos Browser's own table (its panel's keys) agrees with Core's (its pages' keys) (0.144351ms) # Atmos Browser isn’t here
+✖ progress stays on the active row and cannot become a selection sum or displace an estimate (15.167123ms)
+✖ folder size summaries agree with rows, count zero bytes, and distinguish the index, pending and incomplete walks (1.365903ms)
+﹣ through the real sandbox: an AppImage and a jar give their icon, name and version; the thumbnail keeps them (0.140527ms) # bwrap, ffmpeg, squashfs-tools or bsdtar missing
+✖ a real shell through node-pty: typed in, answered, ended (0.779098ms)
+﹣ the vendored xterm.js is the installed one (1.430503ms) # xterm.js not installed (npm install)
+ℹ tests 1306
+ℹ suites 0
+ℹ pass 1300
+ℹ fail 3
+ℹ cancelled 0
+ℹ skipped 3
+ℹ todo 0
+ℹ duration_ms 13089.587059
+✖ failing tests:
+✖ progress stays on the active row and cannot become a selection sum or displace an estimate (15.167123ms)
+✖ folder size summaries agree with rows, count zero bytes, and distinguish the index, pending and incomplete walks (1.365903ms)
+✖ a real shell through node-pty: typed in, answered, ended (0.779098ms)
+── test:permissions
+ℹ tests 11
+ℹ suites 0
+ℹ pass 11
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 52.702782
+── test:build
+✖ the AppImage's own .desktop starts Atmos with Chromium's sandbox on (0.306053ms)
+✖ the packed Electron's fuses: cookies encrypted; Node's ways in, and file:'s extra privileges, off (0.123594ms)
+ℹ tests 35
+ℹ suites 0
+ℹ pass 33
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1256.324032
+✖ failing tests:
+✖ the AppImage's own .desktop starts Atmos with Chromium's sandbox on (0.306053ms)
+✖ the packed Electron's fuses: cookies encrypted; Node's ways in, and file:'s extra privileges, off (0.123594ms)
+── test:sdk
+ℹ tests 32
+ℹ suites 0
+ℹ pass 32
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 863.103408
+── test:linux
+✖ on a terminal with room it is one screen, and what was in the terminal is there again after (49.626335ms)
+ℹ tests 169
+ℹ suites 0
+ℹ pass 168
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 8220.881609
+✖ failing tests:
+✖ on a terminal with room it is one screen, and what was in the terminal is there again after (49.626335ms)
+── test:compositor
+── look
+11 tests, 0 failed
+── apps
+10 tests, 0 failed
+── Summary
+  FAIL  test:core
+  ok    test:permissions
+  FAIL  test:build
+  ok    test:sdk
+  FAIL  test:linux
+  ok    test:compositor
+3 of 6 suites failed.
+── test:core
+﹣ Atmos Browser's own table (its panel's keys) agrees with Core's (its pages' keys) (0.06798ms) # Atmos Browser isn’t here
+﹣ through the real sandbox: an AppImage and a jar give their icon, name and version; the thumbnail keeps them (0.113641ms) # bwrap, ffmpeg, squashfs-tools or bsdtar missing
+ℹ tests 1306
+ℹ suites 0
+ℹ pass 1304
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 2
+ℹ todo 0
+ℹ duration_ms 11949.941574
+── test:permissions
+ℹ tests 11
+ℹ suites 0
+ℹ pass 11
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 44.911585
+── test:build
+ℹ tests 35
+ℹ suites 0
+ℹ pass 35
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1279.088055
+── test:sdk
+ℹ tests 32
+ℹ suites 0
+ℹ pass 32
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 869.59805
+── test:linux
+ℹ tests 169
+ℹ suites 0
+ℹ pass 169
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 8388.128469
+── test:compositor
+── look
+11 tests, 0 failed
+── apps
+10 tests, 0 failed
+── Summary
+  ok    test:core
+  ok    test:permissions
+  ok    test:build
+  ok    test:sdk
+  ok    test:linux
+  ok    test:compositor
+All 6 suites passed.

@@ -9,7 +9,7 @@
  *   - fast-forwards emoculan/atmos-desktop:desktop only when it is safe
  *   - checks conflicts against origin/atmos-files (fallback origin/feat/atmos-files)
  *     with git merge-tree in the bare cache
- *   - reads desktop-latest/index.json and starts atmos-files-update.service
+ *   - reads the selected channel's index.json and starts atmos-files-update.service
  *     when a release after the initial baseline changes
  *   - snapshots emoculan/atmos-desktop PR comments, reviews, state, merge and CI
  *
@@ -456,7 +456,7 @@ function syncOrigin(identity, upstreamSha, previousSync, baseline, errors, event
   const warnedKey = `${status}:${originSha}:${upstreamSha}`;
   if ((previousSync && previousSync.warnedKey) !== warnedKey) {
     const text = `Origin sync atlandı: ${detail}`;
-    events.push({ type: 'sync', text });
+    events.push({ type: 'sync-blocked', text });
     appendLog('WARN', text);
   } else {
     appendLog('INFO', `Origin sync atlandı (tekrar bildirilmedi): ${detail}`);
@@ -509,20 +509,18 @@ function checkConflict(identity, upstreamSha, previousConflict, errors, events) 
     errors.push({ source: 'conflict', message: `merge-tree başarısız: ${cmdFailure(result)}` });
     return previousConflict || null;
   }
-  const signature = cleanMerge
-    ? `clean:${devSha}`
-    : `conflict:${devSha}:${conflicts.slice().sort().join('|')}`;
+  // A new commit alone must not repeat a conflict alert. Compare paths
+  // directly so older state files with SHA-based signatures still work.
+  const signature = JSON.stringify(conflicts.slice().sort());
   const hadPrevious = Boolean(previousConflict);
-  const previousSignature = hadPrevious ? previousConflict.lastNotifiedSignature : undefined;
+  const previousSignature = hadPrevious ? JSON.stringify((previousConflict.conflicts || []).slice().sort()) : undefined;
   const previousBranch = hadPrevious ? previousConflict.devBranch : undefined;
-  let lastNotifiedSignature = previousSignature;
   if (hadPrevious && previousBranch && previousBranch !== branch) {
     const text = `Geliştirme dalı seçimi: origin/${previousBranch} -> origin/${branch}${selection.fallback ? ' (fallback)' : ' (öncelikli)'}`;
-    events.push({ type: 'conflict', text });
+    events.push({ type: 'branch', text });
     appendLog('INFO', text);
   }
   if (!hadPrevious) {
-    lastNotifiedSignature = signature;
     const mode = selection.fallback
       ? `fallback origin/${branch}; origin/${selection.preferredBranch} henüz yok`
       : `öncelikli origin/${branch}`;
@@ -539,7 +537,6 @@ function checkConflict(identity, upstreamSha, previousConflict, errors, events) 
       events.push({ type: 'conflict', text });
       appendLog('INFO', text);
     }
-    lastNotifiedSignature = signature;
   }
   return {
     key: `${upstreamSha}:${branch}:${devSha}`,
@@ -554,7 +551,7 @@ function checkConflict(identity, upstreamSha, previousConflict, errors, events) 
     clean: cleanMerge,
     conflicts,
     signature,
-    lastNotifiedSignature,
+    lastNotifiedSignature: signature,
     checkedAt: nowIso(),
     method: 'git merge-tree --write-tree --name-only (bare önbellek; checkout yazılmaz)',
   };
@@ -951,6 +948,7 @@ function notifyUser(title, body, urgency = 'normal') {
     '-a', 'Atmos Upstream Watch',
     '-u', urgency,
     '-i', 'dialog-information',
+    '-h', 'string:desktop-entry:atmos-files',
     safeTitle,
     safeBody,
   ], { timeout: 10000 });
@@ -1264,11 +1262,12 @@ function runOnce() {
     atomicWrite(PATHS.summary, summary, 0o644);
     atomicWrite(PATHS.state, JSON.stringify(nextState, null, 2) + '\n', 0o600);
 
-    if (events.length) {
-      const lines = events.map(event => `• ${event.text}`);
-      const body = lines.slice(0, 12).join('\n') + (lines.length > 12 ? `\n… +${lines.length - 12} değişiklik` : '');
-      const urgency = events.some(event => event.type === 'conflict') ? 'critical' : 'normal';
-      notifyUser(`Atmos izleyici: ${events.length} değişiklik`, body, urgency);
+    // Only the updater can confirm a signed package was installed.
+    const alerts = events.filter(event => event.type === 'conflict' || event.type === 'sync-blocked');
+    if (alerts.length) {
+      const lines = alerts.map(event => `• ${event.text}`);
+      const urgency = alerts.some(event => event.type === 'conflict') ? 'critical' : 'normal';
+      notifyUser('Atmos izleyici', lines.join('\n'), urgency);
     }
     if (errors.length) {
       for (const error of errors) appendLog('ERROR', `${error.source}: ${error.message}`);
