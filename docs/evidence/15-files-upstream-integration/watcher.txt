@@ -1,0 +1,22 @@
+✔ untrusted fork versions cannot poison the baseline or trigger a service (8837.051646ms)
+✔ stale schedules, failed runs and bot stops alert independently of release changes (14559.873418ms)
+✔ closing a stop acknowledges only its failed attempt, even after a watcher restart (10033.84695ms)
+✔ a rollback or nonstable index never starts the update service (7006.39357ms)
+✔ watcher, installer and templates are syntactically valid and hardened (82.665718ms)
+✔ install.sh renders and removes units in a temporary home without touching real systemd (169.716046ms)
+✔ a Files commit syncs silently without a package; a changed conflict still alerts (3608.417769ms)
+✔ baseline syncs fast-forward, detects conflict, suppresses repeats and triggers update only after baseline (5795.491158ms)
+✔ open PR CI changes are detected without PR metadata changes and slurped check-run pages are flattened (4995.522327ms)
+✔ watcher lock skips fresh incomplete and live old locks without breaking them and recovers stale locks (5266.153385ms)
+✔ origin sync refuses non-fast-forward divergence and reports it once (5985.650181ms)
+✔ wrong origin repository is never pushed and the repeated error is throttled (2432.876106ms)
+✔ origin/atmos-files is preferred when it exists and feat/atmos-files is the fallback (5866.748761ms)
+✔ failed update-service start is retried on the next run and error notification is not repeated (6507.753154ms)
+ℹ tests 14
+ℹ suites 0
+ℹ pass 14
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 81290.408855

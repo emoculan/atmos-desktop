@@ -3,11 +3,15 @@
 Atmos runs extensions and shows web pages that other people wrote. This is
 how it limits what they can do.
 
+## What an extension can reach
+
 - **Sandboxed extensions.** Extensions run in sandboxed frames and reach
   Atmos only through the Atmos SDK. A sandboxed extension can't see Atmos,
   other extensions or your files, and can't run code outside its frames.
-  Extensions with full access can also run main-process code, but only get the
-  APIs they declare.
+- **Full access is full access.** An extension with full access also runs code
+  outside the sandbox, and can do anything you can. What it declares catches
+  mistakes, not bad intentions. Settings says so before you approve one: do it
+  only if you trust who made it.
 - **Your files.** A sandboxed extension reaches only the files you give
   it: one you pick in the system's open dialog, once, or the folders you
   pick for it (it declares `"folders": "read"` or `"write"`). Atmos checks
@@ -20,6 +24,20 @@ how it limits what they can do.
 - **Declared permissions.** Each extension lists what it needs (network
   hosts, browser permissions, other extensions it talks to) and Atmos
   enforces that list. Settings shows it in plain language.
+- **WebRTC.** Calls between browsers can reach any computer, so an extension
+  that doesn't declare `"webrtc"` can't connect with them at all.
+- **Shared features.** An extension reaches another's features only where
+  that extension has chosen to share them, and Atmos checks every such call
+  again in its main process. Sandboxed extensions get only what is shared
+  with them explicitly.
+- **Separate storage.** Each extension's data (its settings and whatever
+  it stores in the browser) is kept apart from every other extension's, so
+  none can read or overwrite another's.
+- **Clipboard.** An extension writes it only right after you
+  click or type in it, or choose its menu's Copy, never in the background.
+
+## Installing one
+
 - **Approval.** Nothing you install runs until you approve it. If its
   files change afterwards, Atmos asks again, unless it's an update signed
   with the key you approved that asks for nothing more.
@@ -27,15 +45,13 @@ how it limits what they can do.
   whether it's signed, and whether it has full access. A name is only a name:
   one calling itself "Settings" still shows who made it, and only Atmos's own
   keys get to say Atmos.
-- **Clipboard.** An extension writes it only right after you
-  click or type in it, or choose its menu's Copy, never in the background.
-- **Separate storage.** Each extension's data (its settings and whatever
-  it stores in the browser) is kept apart from every other extension's, so
-  none can read or overwrite another's.
-- **Shared features.** An extension reaches another's features only where
-  that extension has chosen to share them, and Atmos checks every such call
-  again in its main process. Sandboxed extensions get only what is shared
-  with them explicitly.
+- **Integrity checks.** Each time Atmos starts it checks an
+  extension's files against what you approved and against its signature.
+  One that changed waits for your approval again; one whose signature
+  doesn't match its files doesn't load.
+
+## Web pages
+
 - **Web pages.** The web pages an extension shows (Atmos Browser's tabs, say) are sandboxed, in a
   browsing session of their own, where Atmos, its extensions and your
   files are out of reach, and Atmos itself, not the browser's interface,
@@ -48,14 +64,16 @@ how it limits what they can do.
 - **Images from sites.** Icons, artwork and a
   wallpaper set from a page are decoded in a sandbox and drawn again by
   Atmos; an animated one comes back as a video Atmos made.
-- **Integrity checks.** Each time Atmos starts it checks an
-  extension's files against what you approved and against its signature.
-  One that changed waits for your approval again; one whose signature
-  doesn't match its files doesn't load.
-- **Signed updates.** Atmos takes a new version only if its size
-  and SHA-256 match the release's signed index, so a file swapped on the
-  download page is refused. Whoever hosts the files can hold an update
-  back, not change one.
+
+## Atmos itself
+
+- **Signed updates.** Update runs the installer that came with your Atmos
+  (`/usr/lib/atmos/install.sh`), not one from a website. It takes a new
+  version only if its SHA-256 is in the release's list, that list is signed
+  with Atmos's key, written in the installer, and it isn't older than yours.
+  So a file swapped on the download page is refused: whoever hosts the files
+  can hold an update back, not change one. The first install is as safe as
+  where you got the installer from.
 - **Atmos's own pages.** Atmos's own pages run only Atmos's own code and
   never navigate away from Atmos: their Content-Security-Policy refuses
   injected scripts, they are sandboxed, and developer tools are off in

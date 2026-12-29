@@ -1,0 +1,29 @@
+✔ the launcher, runner and D-Bus service are syntactically valid (72.912356ms)
+✔ install.sh renders the desktop entry, D-Bus service, systemd unit and patches into a temporary home (12.457376ms)
+✔ atmos-files --fg clears AppImage variables and hands paths to the installed version (17.881986ms)
+✔ verify-release.cjs accepts a trusted signature and rejects tampering or revoked keys (72.794585ms)
+✔ verify-candidate.cjs gates AppImage and BitLocker behavior (67.803252ms)
+✔ update verifies the signed index and SHA-256, gates candidate behavior, switches and keeps rollback (330.002236ms)
+✔ update skips when another update holds the lock (2020.402422ms)
+✔ update fails closed and notifies on signature, SHA-256 and candidate behavior failures (387.386529ms)
+✔ same-version --force uses unique directories and keeps running and previous versions (1056.234657ms)
+✔ activation failures roll back current, VERSION and temporary files (842.226975ms)
+✔ rollback uses the same lock as update and restores on activation failure (2335.977609ms)
+✔ the real BitLocker patch applies to the 2.0.26 upstream tree and passes behavior checks (161.142433ms)
+✔ watcher, installer and templates are syntactically valid and hardened (23.412487ms)
+✔ install.sh renders and removes units in a temporary home without touching real systemd (35.947151ms)
+✔ baseline syncs fast-forward, detects conflict, suppresses repeats and triggers update only after baseline (1011.490983ms)
+✔ open PR CI changes are detected without PR metadata changes and slurped check-run pages are flattened (632.84828ms)
+✔ watcher lock skips fresh incomplete and live old locks without breaking them and recovers stale locks (666.849928ms)
+✔ origin sync refuses non-fast-forward divergence and reports it once (676.23786ms)
+✔ wrong origin repository is never pushed and the repeated error is throttled (403.032401ms)
+✔ origin/atmos-files is preferred when it exists and feat/atmos-files is the fallback (971.229887ms)
+✔ failed update-service start is retried on the next run and error notification is not repeated (1036.615601ms)
+ℹ tests 21
+ℹ suites 0
+ℹ pass 21
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 7413.837714

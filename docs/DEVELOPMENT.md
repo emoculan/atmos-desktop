@@ -21,14 +21,14 @@ taskbar: enough to try a change to a page, not the desktop. Atmos runs one copy 
 change with `linux/dev-install.sh` instead, which builds what changed and
 installs it (see `linux/README.md`).
 
-Build the AppImage (`dist/Atmos-<version>.AppImage`):
+Build Atmos (into `dist/linux-unpacked`):
 
 ```bash
 npm run build:linux
 ```
 
 It carries Core: the shell, Files, the Terminal and the Wallpaper service.
-Clock and Now Playing come with it (`core/built-in-extensions.json`); any
+Clock, Now Playing and Device Monitor come with it (`core/built-in-extensions.json`); any
 other is installed from Settings → Extensions like any other.
 
 Build the compositor (into `compositor/build/prefix`; see
@@ -93,7 +93,7 @@ Atmos/
 ├── templates/   # The extension template (npm run new:extension)
 ├── docs/        # Install details, architecture, security model, Files
 ├── install.sh   # The installer (the README's Install)
-├── .github/     # CI: npm run test:all on every push
+├── .github/     # CI (npm run test:all on every push), how to contribute, reporting a security hole
 ├── release.json # What is released
 └── ATMOS_CORE_INTEGRATION.md   # The extension API
 ```

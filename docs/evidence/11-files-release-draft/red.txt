@@ -1,0 +1,19 @@
+✔ the first release and only newer upstream versions need a build (1.399585ms)
+✔ open stop issues and unreported failures block, closing acknowledges a failure (0.101387ms)
+✔ the upstream runtime may carry extra packages but must satisfy the fork runtime (0.246987ms)
+✔ signed fork index binds both commits, the tree, immutable filename and bytes (48.287578ms)
+✔ merge candidates include both lines of development and reject conflicts or workflow edits (158.538524ms)
+✔ never retarget an existing tag and resume only matching bot drafts (1.15881ms)
+✖ use the create response ID through stale reads without repeating writes (0.373887ms)
+✖ resume a partial bot draft only by ID, rejecting replacement and stale reads (0.299907ms)
+ℹ tests 8
+ℹ suites 0
+ℹ pass 6
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 250.567522
+✖ failing tests:
+✖ use the create response ID through stale reads without repeating writes (0.373887ms)
+✖ resume a partial bot draft only by ID, rejecting replacement and stale reads (0.299907ms)

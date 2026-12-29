@@ -84,6 +84,11 @@ export interface Surface {
   setDragRegions(regions: { x: number; y: number; width: number; height: number }[]): Promise<void>;
   /** SDK 1.28: a panel in a window of its own closes it, as its close button does. Refused where the panel has none. */
   closeWindow(): Promise<void>;
+  /**
+   * SDK 1.29: hidden for 3 idle minutes, a panel is closed to save memory and starts again when it's shown, its
+   * atmos.state kept. While any reason is set (unsaved input, a long task) it stays; playing sound keeps it too.
+   */
+  setBusy(reason: string, busy?: boolean): Promise<void>;
   /** @firstParty Boot frames: a key declared on the boot contribution ("keys") was pressed. */
   onKey(fn: (event: { code: string }) => void): Unsubscribe;
 }
@@ -550,7 +555,7 @@ export interface MidiApi {
 /** SDK 1.10 */
 export declare const midi: MidiApi;
 
-/** @experimental None in the Atmos session, which shows no notifications. Needs "notifications" in "permissions.browser". */
+/** @experimental Shown on the taskbar: the title, your extension's name and icon; the body once it's clicked. Needs "notifications" in "permissions.browser". */
 export interface NotificationsApi {
   /** Resolves true once shown, false where the system has none. */
   show(options: { title: string; body?: string; tag?: string; silent?: boolean }): Promise<boolean>;

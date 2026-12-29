@@ -1,0 +1,18 @@
+QA initial {"rows":{"Blue":"123 B","Empty":"0 B","Green":"234 B","plain.txt":"99 B"},"footer":"4 öğe","preview":"","marks":"Blue,Green,Empty"}
+QA single folder {"rows":{"Blue":"123 B","Empty":"0 B","Green":"234 B","plain.txt":"99 B"},"footer":"1 / 4 öğe seçildi · 123 B","preview":"123 B","marks":"Blue,Green,Empty"}
+QA empty folder {"rows":{"Blue":"123 B","Empty":"0 B","Green":"234 B","plain.txt":"99 B"},"footer":"1 / 4 öğe seçildi · 0 B","preview":"0 B","marks":"Blue,Green,Empty"}
+QA mixed {"rows":{"Blue":"123 B","Empty":"0 B","Green":"234 B","plain.txt":"99 B"},"footer":"4 / 4 öğe seçildi · 456 B","preview":"456 B","marks":"Blue,Green,Empty"}
+QA mixed { width: 1520, height: 820 }
+QA PASS sizes
+QA initial {"rows":{"Blue":"13 GB","Empty":"0 B","Folder-0":"101 B","Folder-1":"101 B","Folder-2":"101 B","Folder-3":"101 B","Folder-4":"101 B","Folder-5":"101 B","Folder-6":"101 B","Green":"234 B","File-0.txt":"55 B","File-1.txt":"55 B","File-2.txt":"55 B","File-3.txt":"55 B","plain.txt":"99 B"},"footer":"15 öğe","preview":"","marks":"Blue,Green,Empty"}
+QA 15 items {"rows":{"Blue":"13 GB","Empty":"0 B","Folder-0":"101 B","Folder-1":"101 B","Folder-2":"101 B","Folder-3":"101 B","Folder-4":"101 B","Folder-5":"101 B","Folder-6":"101 B","Green":"234 B","File-0.txt":"55 B","File-1.txt":"55 B","File-2.txt":"55 B","File-3.txt":"55 B","plain.txt":"99 B"},"footer":"15 / 15 öğe seçildi · 13 GB","preview":"13 GB","marks":"Blue,Green,Empty"}
+QA large { width: 1520, height: 820 }
+QA PASS large
+QA initial {"rows":{"Blue":"123 B","Empty":"0 B","Green":"234 B","Z00":"1 B","Z01":"1 B","Z02":"1 B","Z03":"1 B","Z04":"1 B","Z05":"1 B","Z06":"1 B","Z07":"1 B","Z08":"1 B","Z09":"1 B","Z10":"1 B","Z11":"1 B","Z12":"1 B","Z13":"1 B","Z14":"1 B","Z15":"1 B","Z16":"1 B","Z17":"1 B","Z18":"1 B","Z19":"1 B","Z20":"—","Z21":"—","Z22":"—","Z23":"—","Z24":"—"},"footer":"100 öğe","preview":"","marks":"Blue,Green,Empty"}
+QA sorted range 23 unmeasured 0
+QA 100 items exact 100 / 100 öğe seçildi · 552 B 552 B
+QA batch { width: 1520, height: 820 }
+QA PASS batch
+QA initial {"rows":{"Blue":"123 B","Empty":"0 B","Green":"234 B","plain.txt":"99 B"},"footer":"4 öğe","preview":"","marks":"Blue,Green,Empty"}
+QA refreshed nested edit {"rows":{"Blue":"134 B","Empty":"0 B","Green":"234 B","plain.txt":"99 B"},"footer":"1 / 4 öğe seçildi · 134 B","preview":"134 B","marks":"Blue,Green,Empty"}
+QA PASS refresh

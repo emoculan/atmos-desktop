@@ -13,7 +13,7 @@ const owner = { key: 7 };
 // (left behind, their 20 000 files apiece filled /tmp's inodes on 15 October).
 const roots = [];
 process.on('exit', () => { for (const root of roots) fs.rmSync(root, { recursive: true, force: true }); });
-function setup({ sandbox = null, files = fs, ...overrides } = {}) {
+function setup({ sandbox = null, files = fs, now } = {}) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'atmos-files-host-')));
   roots.push(root);
   const home = path.join(root, 'home');
@@ -22,9 +22,14 @@ function setup({ sandbox = null, files = fs, ...overrides } = {}) {
   const host = createFilesHost({
     fs: files, spawn, procIo: () => null, home, user: os.userInfo().username, uid: process.getuid(),
     userData: path.join(configHome, 'atmos'), thumbnails: path.join(home, '.cache', 'thumbnails'),
-    dataHome: path.join(home, '.local', 'share'), configHome, sandbox, ...overrides,
+    dataHome: path.join(home, '.local', 'share'), configHome, sandbox, now,
   });
   return { root, home, configHome, host };
+}
+function folderCounts(result) {
+  const { freshForMs, ...counts } = result;
+  assert.ok(Number.isFinite(freshForMs) && freshForMs >= 0 && freshForMs <= 15000);
+  return counts;
 }
 async function listAll(host, dir) {
   const entries = [];
@@ -32,42 +37,15 @@ async function listAll(host, dir) {
   return { summary, entries: entries.sort((a, b) => String(a.name).localeCompare(String(b.name))) };
 }
 
-test('Open Terminal Here: starts Konsole (or Alacritty) in the folder, detached, with the user locale', async () => {
-  const calls = [];
-  const { home, host } = setup({
-    findTerminal: () => '/usr/bin/konsole',
-    appEnv: { PATH: '/usr/bin', LANG: 'tr_TR.UTF-8' },
-    spawn: (file, args, options) => {
-      calls.push({ file, args, options });
-      const child = new (require('node:events').EventEmitter)();
-      child.unref = () => {};
-      return child;
-    },
-  });
+test('the folder a Terminal is started in: a link followed; never a file, or what isn\'t there', async () => {
+  const { home, host } = setup();
   const docs = path.join(home, 'Documents');
-  assert.deepEqual(await host.openTerminal(docs), { ok: true });
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0].file, '/usr/bin/konsole');
-  assert.deepEqual(calls[0].args, ['--workdir', docs]);
-  assert.equal(calls[0].options.cwd, docs);
-  assert.equal(calls[0].options.detached, true);
-  assert.equal(calls[0].options.stdio, 'ignore');
-  assert.equal(calls[0].options.env.LANG, 'tr_TR.UTF-8');
+  fs.symlinkSync(docs, path.join(home, 'link'));
   fs.writeFileSync(path.join(docs, 'note.txt'), 'x');
-  await assert.rejects(host.openTerminal(path.join(docs, 'note.txt')), { code: 'ENOTDIR' });
-  await assert.rejects(setup({ findTerminal: () => null }).host.openTerminal(docs), { code: 'ENOAPP' });
-  const alacrittyCalls = [];
-  const alacritty = setup({
-    findTerminal: () => '/usr/bin/alacritty',
-    spawn: (file, args, options) => {
-      alacrittyCalls.push({ file, args, options });
-      const child = new (require('node:events').EventEmitter)();
-      child.unref = () => {};
-      return child;
-    },
-  });
-  assert.deepEqual(await alacritty.host.openTerminal(docs), { ok: true });
-  assert.deepEqual(alacrittyCalls[0].args, ['--working-directory', docs]);
+  assert.equal(await host.folderAt(docs), docs);
+  assert.equal(await host.folderAt(path.join(home, 'link')), docs);
+  await assert.rejects(host.folderAt(path.join(docs, 'note.txt')), { code: 'ENOTDIR' });
+  await assert.rejects(host.folderAt(path.join(home, 'gone')), { code: 'ENOENT' });
 });
 
 test('places: your folders that exist, bookmarks from GTK\'s file, the Trash', async () => {
@@ -549,6 +527,22 @@ test('thumbnails: no sandbox here (another architecture, no bwrap): none made, n
   assert.equal(fs.existsSync(failDir) ? fs.readdirSync(failDir).length : 0, 0, 'no failure marker: tried again when it can');
 });
 
+test('an unreadable subfolder makes the measured bytes a lower bound', async () => {
+  const { home, host } = setup({ files: { ...fs, promises: { ...fs.promises,
+    async opendir(dir, options) {
+      if (String(dir).endsWith('/private')) throw new Error('unreadable');
+      return fs.promises.opendir(dir, options);
+    },
+  } } });
+  const dir = path.join(home, 'Documents');
+  fs.mkdirSync(path.join(dir, 'private'));
+  fs.writeFileSync(path.join(dir, 'private', 'hidden'), 'missing');
+  fs.writeFileSync(path.join(dir, 'visible'), 'abc');
+  const info = await host.folderInfo(dir);
+  assert.equal(info.bytes, 3);
+  assert.equal(info.unreadable, 1);
+});
+
 test('Space on a folder: items, files, folders and bytes, links not followed; capped at 20,000 entries', async () => {
   const { home, host } = setup();
   const dir = path.join(home, 'Documents', 'project');
@@ -557,13 +551,13 @@ test('Space on a folder: items, files, folders and bytes, links not followed; ca
   fs.writeFileSync(path.join(dir, 'sub', 'b'), 'x'.repeat(20));
   fs.writeFileSync(path.join(dir, 'sub', 'deeper', 'c'), 'x'.repeat(3));
   fs.symlinkSync('/usr', path.join(dir, 'usr'));
-  assert.deepEqual(await host.folderInfo(dir), { items: 3, files: 4, folders: 2, bytes: 123, capped: false });
+  assert.deepEqual(folderCounts(await host.folderInfo(dir)), { items: 3, files: 4, folders: 2, bytes: 123, capped: false, unreadable: 0 });
   const many = path.join(home, 'many');
   fs.mkdirSync(many);
   for (let n = 0; n < 20010; n++) fs.writeFileSync(path.join(many, String(n)), '');
   const info = await host.folderInfo(many);
   assert.equal(info.capped, true);
-  assert.equal(info.items, 20010);
+  assert.ok(info.items > 0 && info.items <= 20000, 'the directory itself was read only up to the walk limit');
   await assert.rejects(host.folderInfo('/proc'), { code: 'EACCES' });
 });
 
@@ -759,4 +753,340 @@ test('rename: onto another name of the same file (a hard link) is refused, not s
   fs.linkSync(path.join(docs, 'a'), path.join(docs, 'b'));
   await assert.rejects(host.rename(owner, path.join(docs, 'a'), 'b'), { code: 'EEXIST' });
   assert.deepEqual(fs.readdirSync(docs).sort(), ['a', 'b']);
+});
+
+test('folder totals signal unreadable descendants, do not measure a folder link, and keep hidden system roots out of the walk', async () => {
+  const touched = [];
+  const opendir = async (where, options) => {
+    if (String(where) === '/') {
+      const entries = ['proc', 'sys', 'dev'].map(name => ({ name: Buffer.from(name) }));
+      return { read: async () => entries.shift() || null, close: async () => {} };
+    }
+    if (String(where).endsWith('/blocked')) throw Object.assign(new Error('denied'), { code: 'EACCES' });
+    return fs.promises.opendir(where, options);
+  };
+  const lstat = async where => {
+    if (['/proc', '/sys', '/dev'].includes(String(where))) touched.push(String(where));
+    if (String(where).endsWith('/lost')) throw Object.assign(new Error('gone'), { code: 'ENOENT' });
+    return fs.promises.lstat(where);
+  };
+  const { home, host } = setup({ files: { ...fs, promises: { ...fs.promises, opendir, lstat } } });
+  const dir = path.join(home, 'Documents', 'mixed');
+  fs.mkdirSync(path.join(dir, 'blocked'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'known'), 'abc');
+  fs.writeFileSync(path.join(dir, 'lost'), 'hidden');
+  fs.symlinkSync(dir, path.join(dir, 'cycle'));
+  assert.deepEqual(folderCounts(await host.folderInfo(dir)), { items: 4, files: 2, folders: 1, bytes: 3, capped: false, unreadable: 2 });
+  await assert.rejects(host.folderInfo(path.join(dir, 'cycle')), { code: 'ENOTDIR' });
+  await assert.rejects(host.folderInfo(path.join(dir, 'blocked')), { code: 'EACCES' });
+  assert.equal((await host.folderInfo('/')).unreadable, 3);
+  assert.deepEqual(touched, []);
+});
+
+test('a slow flat folder obeys the time limit between entries, leaving an explicitly capped size', async () => {
+  const lstat = async where => {
+    if (path.basename(String(where)).startsWith('slow-')) await new Promise(resolve => setTimeout(resolve, 700));
+    return fs.promises.lstat(where);
+  };
+  const { home, host } = setup({ files: { ...fs, promises: { ...fs.promises, lstat } } });
+  const dir = path.join(home, 'Documents');
+  for (let i = 0; i < 8; i++) fs.writeFileSync(path.join(dir, `slow-${i}`), 'abc');
+  const result = await host.folderInfo(dir);
+  assert.ok(result.items > 0 && result.items < 8, 'the streamed root count is also partial');
+  assert.equal(result.capped, true);
+  assert.ok(result.bytes < 24);
+});
+
+test('folder sizes stream a large directory, close it at the cap, and never bulk-read its names', async () => {
+  let reads = 0, closed = false;
+  const opendir = async (where, options) => {
+    if (!String(where).endsWith('/streamed')) return fs.promises.opendir(where, options);
+    return { read: async () => ({ name: Buffer.from(`entry-${++reads}`) }), close: async () => { closed = true; } };
+  };
+  const readdir = async (where, options) => {
+    assert.ok(!String(where).endsWith('/streamed'), 'a large directory must never use readdir');
+    return fs.promises.readdir(where, options);
+  };
+  const stat = fs.statSync(__filename);
+  const lstat = async where => String(where).includes('/streamed/entry-') ? stat : fs.promises.lstat(where);
+  const { home, host } = setup({ files: { ...fs, promises: { ...fs.promises, opendir, readdir, lstat } } });
+  const dir = path.join(home, 'streamed');
+  fs.mkdirSync(dir);
+  const result = await host.folderInfo(dir);
+  assert.equal(result.capped, true);
+  assert.ok(reads > 0 && reads <= 20000);
+  assert.equal(result.items, reads);
+  assert.equal(closed, true);
+});
+
+test('concurrent folder sizes share one walk and leave a gate slot for an ordinary listing', async () => {
+  let release, entered;
+  const pause = new Promise(resolve => { release = resolve; });
+  const firstEntered = new Promise(resolve => { entered = resolve; });
+  const walked = [];
+  const lstat = async where => {
+    const name = path.basename(String(where));
+    if (name === 'held' || name === 'second') walked.push(name);
+    if (name === 'held') { entered(); await pause; }
+    return fs.promises.lstat(where);
+  };
+  const { home, host } = setup({ files: { ...fs, promises: { ...fs.promises, lstat } } });
+  const first = path.join(home, 'one'), second = path.join(home, 'two'), other = path.join(home, 'three');
+  for (const dir of [first, second, other]) fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(first, 'held'), 'a');
+  fs.writeFileSync(path.join(second, 'second'), 'b');
+  fs.writeFileSync(path.join(other, 'ordinary'), 'c');
+  const counting = host.folderInfo(first);
+  await firstEntered;
+  const queued = host.folderInfo(second);
+  try {
+    const normal = await listAll(host, other);
+    assert.equal(normal.entries[0].name, 'ordinary');
+    assert.deepEqual(walked, ['held']);
+  } finally { release(); }
+  assert.equal((await counting).bytes, 1);
+  assert.equal((await queued).bytes, 1);
+  assert.deepEqual(walked, ['held', 'second']);
+});
+
+test('folder measurements reuse complete subtrees across owners, preserve remaining TTL and invalidate deep writes', async () => {
+  let clock = Date.now();
+  const opened = new Map();
+  const opendir = async (where, options) => {
+    const name = String(where);
+    opened.set(name, (opened.get(name) || 0) + 1);
+    return fs.promises.opendir(where, options);
+  };
+  const { home, host } = setup({ now: () => new Date(clock), files: { ...fs, promises: { ...fs.promises, opendir } } });
+  const root = path.join(home, 'Documents'), leaf = path.join(root, 'leaf'), file = path.join(leaf, 'text');
+  fs.mkdirSync(leaf);
+  fs.writeFileSync(file, 'abc');
+  const other = { key: 8 };
+  const first = await host.folderInfo(root, { owner, id: 1, priority: 1 });
+  assert.equal(first.bytes, 3);
+  assert.equal(first.freshForMs, 15000);
+  clock += 5000;
+  const fromOther = await host.folderInfo(leaf, { owner: other, id: 1, priority: 2 });
+  assert.equal(fromOther.bytes, 3);
+  assert.equal(fromOther.freshForMs, 10000);
+  assert.equal(opened.get(leaf), 1);
+  // The root listing changed, but its child's checked complete result is reusable.
+  fs.writeFileSync(path.join(root, 'direct'), 'xy');
+  const combined = await host.folderInfo(root, { owner, id: 2, priority: 1 });
+  assert.equal(combined.bytes, 5);
+  assert.equal(combined.freshForMs, 10000);
+  assert.equal(opened.get(root), 2);
+  assert.equal(opened.get(leaf), 1);
+  await host.writeText(file, 'abcdefgh', { force: true });
+  const edited = await host.folderInfo(root);
+  assert.equal(edited.bytes, 10);
+  assert.equal(opened.get(leaf), 2);
+  // External content changes leave the containing directory's mtime alone. A
+  // later request beyond the original expiry cannot reuse that older size.
+  clock += 15001;
+  fs.writeFileSync(file, 'abcd');
+  assert.equal((await host.folderInfo(root)).bytes, 6);
+  assert.equal(opened.get(leaf), 3);
+});
+
+test('a selected small request preempts a long walk, cancels by owner and id, and releases the directory', async () => {
+  let release, entered, blocked = false, closed = 0;
+  const pause = new Promise(resolve => { release = resolve; });
+  const firstEntered = new Promise(resolve => { entered = resolve; });
+  const lstat = async where => {
+    if (String(where).includes('/large/entry-')) {
+      if (!blocked) { blocked = true; entered(); await pause; }
+      await new Promise(resolve => setTimeout(resolve, 1));
+    }
+    return fs.promises.lstat(where);
+  };
+  const opendir = async (where, options) => {
+    const dir = await fs.promises.opendir(where, options);
+    if (!String(where).endsWith('/large')) return dir;
+    return { read: () => dir.read(), close: async () => { closed++; await dir.close(); } };
+  };
+  const { home, host } = setup({ files: { ...fs, promises: { ...fs.promises, opendir, lstat } } });
+  const large = path.join(home, 'large'), small = path.join(home, 'small');
+  fs.mkdirSync(large); fs.mkdirSync(small);
+  for (let i = 0; i < 300; i++) fs.writeFileSync(path.join(large, `entry-${i}`), 'a');
+  fs.writeFileSync(path.join(small, 'one'), 'ab');
+  const other = { key: 8 };
+  let largeDone = false;
+  const counting = host.folderInfo(large, { owner, id: 1, priority: 0 }).then(info => { largeDone = true; return info; });
+  await firstEntered;
+  const chosen = host.folderInfo(small, { owner: other, id: 1, priority: 0 });
+  assert.equal(host.controlFolderInfo(other, 1, 2), true);
+  release();
+  assert.equal((await chosen).bytes, 2);
+  assert.equal(largeDone, false);
+  assert.equal(host.controlFolderInfo(owner, 1, -1), true);
+  assert.equal(await counting, null);
+  await until(() => closed === 1);
+  assert.equal(host.controlFolderInfo(owner, 1, 2), false);
+  const closedOwner = host.folderInfo(large, { owner, id: 3, priority: 0 });
+  host.closeOwner(owner);
+  assert.equal(await closedOwner, null);
+});
+
+test('same-path folder requests share the walk but not cancellation or request ids', async () => {
+  let opened = 0, entered, resume;
+  const started = new Promise(resolve => { entered = resolve; });
+  const held = new Promise(resolve => { resume = resolve; });
+  const opendir = async (name, options) => {
+    opened++;
+    entered();
+    await held;
+    return fs.promises.opendir(name, options);
+  };
+  const { home, host } = setup({ files: { ...fs, promises: { ...fs.promises, opendir } } });
+  const dir = path.join(home, 'Documents'), other = { key: 8 };
+  fs.writeFileSync(path.join(dir, 'doc'), '123');
+  const first = host.folderInfo(dir, { owner, id: 1 });
+  await started;
+  const second = host.folderInfo(dir, { owner: other, id: 1, priority: 2 });
+  try {
+    await assert.rejects(host.folderInfo(home, { owner, id: 1 }), { code: 'EINVAL' });
+    await assert.rejects(host.folderInfo(home, { owner, id: 0 }), { code: 'EINVAL' });
+    await assert.rejects(host.folderInfo(dir, { owner, id: 2, priority: 3 }), { code: 'EINVAL' });
+    assert.equal(host.controlFolderInfo({ key: 9 }, 1, -1), false);
+    host.closeOwner(owner);
+    assert.equal(await first, null);
+  } finally { resume(); }
+  assert.equal((await second).bytes, 3);
+  assert.equal(opened, 1);
+});
+
+test('an incomplete folder result is retried, and reusing a directory name cannot reuse its old bytes', async () => {
+  let denied = true;
+  const lstat = async where => {
+    if (denied && String(where).endsWith('/transient')) throw Object.assign(new Error(), { code: 'EACCES' });
+    return fs.promises.lstat(where);
+  };
+  const { home, host } = setup({ files: { ...fs, promises: { ...fs.promises, lstat } } });
+  const dir = path.join(home, 'Documents');
+  fs.writeFileSync(path.join(dir, 'transient'), '123');
+  assert.equal((await host.folderInfo(dir)).unreadable, 1);
+  denied = false;
+  assert.equal((await host.folderInfo(dir)).bytes, 3);
+  fs.renameSync(dir, dir + '-previous');
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, 'new'), '12345');
+  assert.equal((await host.folderInfo(dir)).bytes, 5);
+});
+
+test('a stuck disk cannot starve a listing or leave folder requests pending after a gate timeout', { timeout: 5000 }, async () => {
+  const { createGate } = require('./files-gate.cjs');
+  const { createFolderInfo } = require('./files-folder-info.cjs');
+  const { home } = setup();
+  const root = path.join(home, 'Documents'), next = path.join(home, 'Pictures');
+  fs.writeFileSync(path.join(next, 'test'), 'abc');
+  let enter, release, expire, closed = 0;
+  const started = new Promise(resolve => { enter = resolve; });
+  const blocked = new Promise(resolve => { release = resolve; });
+  const gate = createGate({ setTimer(fn) { expire = fn; }, clearTimer() {} });
+  const opendir = async (where, options) => {
+    const dir = await fs.promises.opendir(where, options);
+    if (String(where) !== root) return dir;
+    enter();
+    await blocked;
+    return { read: () => dir.read(), close: async () => { await dir.close(); closed++; } };
+  };
+  const worker = createFolderInfo({
+    fs: { ...fs.promises, opendir }, gate, current: async () => {},
+    policy: { mayRead: () => true }, mountOf: () => '/',
+  });
+  const first = worker.info(root, { owner, id: 1 });
+  await started;
+  try {
+    const timeout = expire;
+    assert.equal(await gate.run(async () => 'listing'), 'listing');
+    assert.equal(gate.busy, 1);
+    const other = { key: 8 };
+    for (let i = 1; i <= 40; i++) {
+      const read = worker.info(next, { owner: other, id: i });
+      if (i % 2) worker.closeOwner(other);
+      else worker.control(other, i, -1);
+      assert.equal(await read, null);
+    }
+    const queued = worker.info(next, { owner, id: 2 });
+    const waiting = Promise.all([assert.rejects(first, { code: 'ETIMEDOUT' }), assert.rejects(queued, { code: 'ETIMEDOUT' })]);
+    timeout();
+    await waiting;
+    await assert.rejects(async () => worker.info(next, { owner, id: 3 }), { code: 'ETIMEDOUT' });
+    assert.equal(gate.busy, 1);
+    assert.equal(worker.control(owner, 2, -1), false);
+  } finally { release(); }
+  await until(() => closed === 1 && gate.busy === 0);
+  assert.equal((await worker.info(next, { owner, id: 3 })).bytes, 3);
+});
+
+test('measuring folders cannot replace the foreground policy or publish a failed mount refresh', async () => {
+  let unavailable = true, resolvedHome = false;
+  const readFile = async (where, ...args) => {
+    if (String(where) === '/proc/self/mountinfo' && unavailable) throw Object.assign(new Error(), { code: 'ETIMEDOUT' });
+    return fs.promises.readFile(where, ...args);
+  };
+  const realpath = async (where, ...args) => {
+    if (String(where) === home) resolvedHome = true;
+    return fs.promises.realpath(where, ...args);
+  };
+  const { home, host } = setup({ files: { ...fs, promises: { ...fs.promises, readFile, realpath } } });
+  const data = path.join(home, '.config', 'atmos'), moved = path.join(home, 'private');
+  fs.renameSync(data, moved);
+  fs.symlinkSync(moved, data);
+  const doc = path.join(home, 'Documents');
+  await assert.rejects(host.folderInfo(doc), { code: 'ETIMEDOUT' });
+  unavailable = false;
+  assert.equal((await host.folderInfo(doc)).bytes, 0);
+  assert.equal(resolvedHome, false);
+  await assert.rejects(host.mkdir(owner, moved, 'test'), { code: 'EACCES' });
+  assert.equal(resolvedHome, true);
+});
+
+test('a folder invalidated during a walk cannot report deleted bytes as a lower bound', async () => {
+  let enter, resume, held = false;
+  const started = new Promise(resolve => { enter = resolve; });
+  const paused = new Promise(resolve => { resume = resolve; });
+  const opendir = async (where, options) => {
+    const dir = await fs.promises.opendir(where, options);
+    return {
+      async read() {
+        const entry = await dir.read();
+        if (!entry && !held) { held = true; enter(); await paused; }
+        return entry;
+      },
+      close: () => dir.close(),
+    };
+  };
+  const { home, host } = setup({ files: { ...fs, promises: { ...fs.promises, opendir } } });
+  const dir = path.join(home, 'Documents'), file = path.join(dir, 'note.txt');
+  fs.writeFileSync(file, 'a larger note');
+  const measurement = host.folderInfo(dir);
+  await started;
+  try { await host.writeText(file, 'abc', { force: true }); }
+  finally { resume(); }
+  await assert.rejects(measurement, { code: 'ECHANGED' });
+  assert.equal((await host.folderInfo(dir)).bytes, 3);
+});
+
+test('a directory replaced outside Files during the walk invalidates previously counted bytes', async () => {
+  let moved = false;
+  const opendir = async (where, options) => {
+    const dir = await fs.promises.opendir(where, options);
+    return {
+      read: () => dir.read(),
+      async close() {
+        await dir.close();
+        if (moved) return;
+        moved = true;
+        fs.renameSync(where, String(where) + '-old');
+        fs.mkdirSync(where);
+      },
+    };
+  };
+  const { home, host } = setup({ files: { ...fs, promises: { ...fs.promises, opendir } } });
+  const dir = path.join(home, 'Documents');
+  fs.writeFileSync(path.join(dir, 'doc'), 'contents of previous directory');
+  await assert.rejects(host.folderInfo(dir), { code: 'ECHANGED' });
+  assert.equal((await host.folderInfo(dir)).bytes, 0);
 });

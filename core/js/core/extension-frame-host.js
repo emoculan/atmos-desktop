@@ -26,12 +26,12 @@ import { readSavedNamespace, forgetStateNamespaces } from '../persist.js';
 import { emit, on } from './events.js';
 import { openMenu, closeOpenMenu, openMenuOwner } from './context-menu.js';
 import {
-  registerPanelPlugin, activatePanelPlugin, isPanelPluginRegistered, listPanelPlugins, ensureDefaultPanelPlugin, restorePanelWorkspace,
+  registerPanelPlugin, unregisterPanelPlugin, activatePanelPlugin, isPanelPluginRegistered, ensureDefaultPanelPlugin,
 } from './panel-registry.js';
 import { channelMessage } from '../sdk/midi-filter.mjs';
 import { surfaceDocument } from './surface-document.js';
-import { registerSettingsPanel } from './settings-registry.js';
-import { registerBootHook, runBootHooks } from './boot-registry.js';
+import { registerSettingsPanel, unregisterSettingsPanel } from './settings-registry.js';
+import { registerBootHook, runBootHooks, unregisterBootHook } from './boot-registry.js';
 import { onAppearanceChange, appearanceState, getAppFont, importedFontData } from './appearance.js';
 import { onSemanticColorChange } from './semantic-colors.js';
 import { checkExtensionCompatibility } from './capabilities.js';
@@ -41,8 +41,8 @@ import { createLocationHub } from './location-hub.js';
 import { createLocationClient } from './location-client.js';
 import { relayAvailable, relayRequest, onPush, onRelay, relayPush } from './frame-relay.js';
 import { forgetEarlierLocation, takeEarlierLocation } from './location-legacy.js';
-import { webFor } from '../../system/web/web-layer.js';
 import { atmosKeysForFrames, shortcutsForFrames, takenFromFrames } from './keymap.mjs';
+import { createFrameSleepPolicy } from './extension-frame-sleep.js';
 
 // allow-popups: a link a frame opens in a new window (target="_blank") goes
 // to Atmos's window-open handler, which never opens a window: it hands
@@ -62,7 +62,7 @@ const THEME_VARS = Object.freeze([
 ]);
 const BOOT_TIMEOUT_MS = 10000;
 // The SDK frames get (core/js/sdk/atmos-sdk.js SDK_VERSION; a test keeps them equal).
-export const SDK_VERSION = '1.28.0';
+export const SDK_VERSION = '1.29.0';
 
 const _states = new Map();   // "kind:id" -> { extension, value }: each extension's atmos.state
 const _frames = new Map();   // "kind:id" -> Set<frame record>
@@ -76,6 +76,7 @@ const _globalKeyCodes = new Set();
 const _withBootFrame = new Set();  // "kind:id" of framed extensions that have a boot.js
 const _stopped = new Set();        // "kind:id" stopped this session: its approval was removed, or you removed it (stopExtensions)
 const _removedStops = new Set();   // of those, the ones you removed (main.js _stopRemovedNow)
+const _forgottenStops = new Set(); // of those, developer folders you stopped developing (Settings)
 const _keyRemovers = new Map();    // "kind:id" -> takes its boot frame's keys off the document (_takeBootKeys)
 // Methods exposed by boot frames. Callers that arrive before a boot frame
 // has started wait for it (awaitService) instead of failing.
@@ -103,8 +104,25 @@ function _remoteService(target, caller) {
 }
 
 /** The service `target` exposes, for `caller`: here, or (step 4c) through the relay. */
+function _countedService(target, service) {
+  return {
+    methods: service.methods,
+    call: (method, args, caller) => {
+      const controller = _controllerForExtension(target);
+      controller?.beginRequest();
+      return Promise.resolve().then(() => service.call(method, args, caller)).finally(() => controller?.endRequest());
+    },
+  };
+}
+
 function _serviceFor(target, caller) {
-  if (_exposed.has(target)) return Promise.resolve(_exposed.get(target));
+  if (_exposed.has(target)) return Promise.resolve(_countedService(target, _exposed.get(target)));
+  // A sleeping boot frame that exposes this service comes back for the call.
+  const boot = _bootFrames.get(target);
+  if (boot?.asleep) {
+    return Promise.race([boot.wake(), new Promise(resolve => setTimeout(resolve, 2000))])
+      .then(() => _serviceFor(target, caller));
+  }
   if (_relayed && caller) {
     if (_inShellDesktop && _elsewhere.has(target)) return Promise.resolve(_remoteService(target, caller));
     // The background window holds only its boot frames, an app's window its own (Atmos Browser's), a panel's window none: anything else is elsewhere.
@@ -143,6 +161,84 @@ let _dragRegionsTo = null;
 let _closeWindow = null; // a panel's own window: closed as its close button does
 
 const key = extension => `${extension.kind}:${extension.id}`;
+
+// ── Sleeping idle frames ──────────────────────────────────────────────────
+// Each frame has a controller that can dispose its bridge and iframe and
+// later build them again from the same surface, with atmos.state still in
+// Core. Hidden panel frames, and boot frames that say they may ("sleeps"),
+// sleep after the idle threshold (extension-frame-sleep.js decides); a
+// visible or focused frame, a busy one, one whose extension has a request in
+// flight, and every one in a page that's playing sound stays.
+const _frameControllers = new Map(); // sleep key -> controller
+let _frameSerial = 0;
+const _sleepPolicy = createFrameSleepPolicy({
+  onSleep: sleepKey => _frameControllers.get(sleepKey)?.sleep(),
+});
+
+let _sounding = false; // this page plays sound (Chromium can't say which frame)
+window.atmosCore?.onSound?.(on => {
+  _sounding = on === true;
+  for (const controller of _frameControllers.values()) controller.setBusy('sound', _sounding);
+});
+
+let _windowAway = false; // this panel's window is minimised: Chromium still calls its page visible
+window.atmosCore?.panelWindow?.onAway?.(away => { _windowAway = away; _refreshFrameVisibility(); });
+
+/** The threshold for idle frames to sleep, in milliseconds (tests and diagnostics). */
+export function setExtensionFrameSleepThreshold(ms) {
+  return _sleepPolicy.setIdleMs(ms);
+}
+
+/** What the sleep policy tracks now (tests and diagnostics). */
+export function listExtensionFrameSleep() {
+  return _sleepPolicy.list();
+}
+
+function _frameContainerVisible(controller) {
+  if (controller.surfaceType === 'boot') return false;
+  if (_windowAway || document.visibilityState === 'hidden') return false;
+  const element = controller.container;
+  if (!element || !element.isConnected || element.closest('[hidden]')) return false;
+  const rect = element.getBoundingClientRect();
+  return rect.width > 0 && rect.height > 0 && rect.top < innerHeight - 1 && rect.bottom > 1 && rect.left < innerWidth - 1 && rect.right > 1;
+}
+
+function _frameContainerFocused(controller) {
+  const iframe = controller.record?.iframe;
+  return !!iframe && !_windowAway && document.hasFocus() && document.activeElement === iframe;
+}
+
+function _refreshFrameVisibility() {
+  for (const controller of _frameControllers.values()) {
+    if (controller.disposed) continue;
+    if (controller.asleep) {
+      if (controller.surfaceType !== 'boot' && _frameContainerVisible(controller)) void controller.wake();
+      continue;
+    }
+    _sleepPolicy.setVisible(controller.sleepKey, _frameContainerVisible(controller));
+    _sleepPolicy.setFocused(controller.sleepKey, _frameContainerFocused(controller));
+  }
+}
+
+function _controllerOfRecord(record) {
+  return record?.sleepKey ? _frameControllers.get(record.sleepKey) || null : null;
+}
+
+function _controllerForExtension(extensionKey) {
+  const boot = _bootFrames.get(extensionKey);
+  if (boot && !boot.disposed) return boot;
+  for (const controller of _frameControllers.values()) {
+    if (controller.extensionKey === extensionKey && !controller.disposed) return controller;
+  }
+  return null;
+}
+
+document.addEventListener('visibilitychange', _refreshFrameVisibility);
+window.addEventListener('focus', _refreshFrameVisibility);
+window.addEventListener('blur', _refreshFrameVisibility);
+document.addEventListener('focusin', _refreshFrameVisibility);
+document.addEventListener('focusout', _refreshFrameVisibility);
+window.addEventListener('resize', _refreshFrameVisibility);
 
 // ── Which window this is (step 4c) ────────────────────────────────────────
 // The background window holds boot frames only; the desktop window, in the
@@ -296,10 +392,16 @@ function _broadcast(extensionKey, topic, payload, except = null) {
   for (const record of _frames.get(extensionKey) || []) {
     if (record.bridge && record.bridge !== except) record.bridge.post({ topic, payload });
   }
+  for (const controller of _frameControllers.values()) {
+    if (controller.extensionKey !== extensionKey || !controller.asleep) continue;
+    void controller.wake().then(awake => { if (awake) controller.post({ topic, payload }); });
+  }
 }
 
 function _broadcastAll(topic, payload) {
-  for (const extensionKey of _frames.keys()) _broadcast(extensionKey, topic, payload);
+  const keys = new Set(_frames.keys());
+  for (const controller of _frameControllers.values()) keys.add(controller.extensionKey);
+  for (const extensionKey of keys) _broadcast(extensionKey, topic, payload);
 }
 
 // ── MIDI (atmos.midi, SDK 1.10) ──
@@ -422,6 +524,11 @@ window.atmosCore?.onExtensionsStopped?.((refs, info) => {
 // A click on a notification a frame showed goes to every frame of its extension.
 window.atmosCore?.onExtensionNotificationClick?.((kind, id, tag) => {
   _broadcast(`${kind}:${id}`, 'notificationClick', { tag });
+});
+window.atmosCore?.onExtensionNotificationFocusPanel?.((kind, id) => {
+  if (_awayFromDesktop) return;
+  const extension = _framed.get(`${kind}:${id}`);
+  if (extension) _showPanel(extension);
 });
 onSemanticColorChange(_queueAppearanceBroadcast);
 
@@ -693,8 +800,13 @@ const _deps = {
   libraryBase: id => _libraryBases.get(id) || null,
   closeMenus: () => closeOpenMenu(),
   // atmos.fetch(): made by the main process for the frame (the bridge has
-  // checked the host; the main process checks everything again).
-  fetch: (caller, requestId, request) => window.atmosCore.extensionFetch(caller, requestId, request),
+  // checked the host; the main process checks everything again). While a
+  // request is pending its frame stays awake.
+  fetch: (caller, requestId, request) => {
+    const reason = `fetch:${requestId}`;
+    controller?.setBusy(reason, true);
+    return Promise.resolve(window.atmosCore.extensionFetch(caller, requestId, request)).finally(() => controller?.setBusy(reason, false));
+  },
   fetchAbort: (caller, requestId) => window.atmosCore.abortExtensionFetch?.(caller, requestId),
   // atmos.location: what the Location service (services/location) last
   // published; the bridge checks who may read it, and that only the
@@ -944,7 +1056,7 @@ function _dispatchKey(init) {
  * Create one frame for a surface of an extension inside `container`.
  * Returns { element, ready, dispose }.
  */
-function _createFrame(extension, surface, container, { presentation = null, hidden = false } = {}) {
+function _mountFrame(extension, surface, container, { presentation = null, hidden = false } = {}, controller = null) {
   const { origin, base, allow } = extension.frame;
   const iframe = document.createElement('iframe');
   iframe.className = `atmos-extension-frame atmos-extension-frame-${surface.type}`;
@@ -963,6 +1075,7 @@ function _createFrame(extension, surface, container, { presentation = null, hidd
     type: surface.type, container, extensionKey: key(extension),
     commands: new Map(), // name -> { suggests }
     bar: null,           // { x, y, width, height } in the frame's pixels
+    sleepKey: controller?.sleepKey ?? null,
   };
   let resolveReady;
   const ready = new Promise(resolve => { resolveReady = resolve; });
@@ -1001,6 +1114,7 @@ function _createFrame(extension, surface, container, { presentation = null, hidd
     openMenu(x, y, items, onChange) {
       if (surface.type === 'boot') return Promise.reject(new Error('background frames cannot open menus'));
       const rect = iframe.getBoundingClientRect();
+      controller?.setBusy('menu', true);
       return new Promise(resolve => {
         // The menu closes before a row's run() is called, so a dismissal is
         // only settled after any click has had its chance to be recorded.
@@ -1012,7 +1126,13 @@ function _createFrame(extension, surface, container, { presentation = null, hidd
             chosen = { id: item.id, value };
             onChange?.(chosen);
           },
-        })), { owner: iframe, doc: iframe.ownerDocument, onClose: () => setTimeout(() => resolve(chosen)) });
+        })), {
+          owner: iframe, doc: iframe.ownerDocument,
+          onClose: () => setTimeout(() => {
+            controller?.setBusy('menu', false);
+            resolve(chosen);
+          }),
+        });
       });
     },
     closeOwnMenu() {
@@ -1068,6 +1188,7 @@ function _createFrame(extension, surface, container, { presentation = null, hidd
       if (!window.atmosCore?.showExtensionNotification) return Promise.resolve(false);
       return window.atmosCore.showExtensionNotification(extension.kind, extension.id, options);
     },
+    notificationClickListening: listening => window.atmosCore?.notificationListening?.(extension.kind, extension.id, listening === true),
     // A link it asks Atmos to open. Whether this frame has the keyboard
     // (where your last click or key went) is what lets a sandboxed one open
     // without asking; main.js checks the timing, in this frame's window.
@@ -1129,8 +1250,23 @@ function _createFrame(extension, surface, container, { presentation = null, hidd
       _closeWindow();
     },
     // Web pages (Atmos Browser), for an extension with full access declaring "web"
-    // (the bridge checks both again): see web-layer.js.
-    web: extension.access !== 'sandboxed' && extension.permissions?.web === true ? webFor(extension, iframe, surface.type) : null,
+    // (the bridge checks both again): the side in this page of the engine it brings (web-seat.cjs).
+    // A download started through it keeps the frame awake while it is pending.
+    web: (() => {
+      if (extension.access === 'sandboxed' || extension.permissions?.web !== true || !_webFor) return null;
+      const web = _webFor(extension, iframe, surface.type) ?? null;
+      if (!web || typeof web.do !== 'function') return web;
+      const wrapped = Object.assign(Object.create(Object.getPrototypeOf(web)), web);
+      let downloads = 0;
+      wrapped.do = (tabId, name, ...args) => {
+        if (name !== 'download') return web.do(tabId, name, ...args);
+        const reason = `download:${++downloads}`;
+        controller?.setBusy(reason, true);
+        return Promise.resolve(web.do(tabId, name, ...args)).finally(() => controller?.setBusy(reason, false));
+      };
+      return wrapped;
+    })(),
+    frameBusy: (reason, busy) => controller?.setBusy(reason, busy),
   };
 
   let glassLayer = null;
@@ -1161,7 +1297,11 @@ function _createFrame(extension, surface, container, { presentation = null, hidd
       post: message => channel.port1.postMessage(message),
       deps,
     });
-    channel.port1.onmessage = messageEvent => record.bridge.receive(messageEvent.data);
+    if (controller?.surfaceType === 'boot') controller.touch();
+    channel.port1.onmessage = messageEvent => {
+      if (controller?.surfaceType === 'boot') controller.touch();
+      record.bridge.receive(messageEvent.data);
+    };
     // From its parent window, as its SDK requires: this page's, or one of this page's child windows (surface-window.js).
     const parentWindow = iframe.ownerDocument.defaultView;
     const post = parentWindow && parentWindow !== window && typeof parentWindow.__atmosPostToFrame === 'function'
@@ -1273,7 +1413,89 @@ function _createFrame(extension, surface, container, { presentation = null, hidd
     /** Tell the frame something. */
     post: message => record.bridge?.post(message),
     dispose,
+    record,
   };
+}
+
+/**
+ * A frame that can sleep and come back. The controller keeps the surface
+ * and container; sleeping disposes the bridge and removes the iframe, and
+ * waking mounts them again, as if the surface had just opened. Its saved
+ * atmos.state stays in Core, so the new frame reads what the old one wrote.
+ */
+function _createFrame(extension, surface, container, options = {}) {
+  const extensionKey = key(extension);
+  const sleepKey = `${extensionKey}#${surface.type}#${++_frameSerial}`;
+  let current = null;
+  let initialReady = null;
+  let waking = null;
+  let sleeping = false;
+  let disposed = false;
+
+  const controller = {
+    sleepKey,
+    extensionKey,
+    surfaceType: surface.type,
+    container,
+    get element() { return current?.element ?? null; },
+    get record() { return current?.record ?? null; },
+    get asleep() { return sleeping; },
+    get disposed() { return disposed; },
+    get ready() { return current?.ready ?? initialReady ?? Promise.resolve(false); },
+    post(message) { return current?.post(message); },
+    touch() { _sleepPolicy.touch(sleepKey); },
+    setBusy(reason, busy) { _sleepPolicy.setBusy(sleepKey, reason, busy); },
+    beginRequest() { _sleepPolicy.beginRequest(sleepKey); },
+    endRequest() { _sleepPolicy.endRequest(sleepKey); },
+    isVisible() { return _frameContainerVisible(controller); },
+    isFocused() { return _frameContainerFocused(controller); },
+    sleep() {
+      if (disposed || sleeping || !current) return;
+      const handle = current;
+      current = null;
+      sleeping = true;
+      handle.dispose();
+    },
+    wake() {
+      if (disposed) return Promise.resolve(false);
+      if (current && !sleeping) return Promise.resolve(true);
+      if (waking) return waking;
+      const handle = _mountFrame(extension, surface, container, options, controller);
+      current = handle;
+      sleeping = false;
+      if (_sleepPolicy.get(sleepKey)) _sleepPolicy.wake(sleepKey);
+      else _sleepPolicy.register({ key: sleepKey, extension: extensionKey, surface: surface.type, visible: controller.isVisible(), focused: controller.isFocused() });
+      _refreshFrameVisibility();
+      waking = handle.ready.then(() => { waking = null; return true; }, () => { waking = null; return false; });
+      return waking;
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      _sleepPolicy.unregister(sleepKey);
+      _frameControllers.delete(sleepKey);
+      if (surface.type === 'boot' && _bootFrames.get(extensionKey) === controller) _bootFrames.delete(extensionKey);
+      waking = null;
+      const handle = current;
+      current = null;
+      sleeping = false;
+      handle?.dispose();
+    },
+  };
+
+  _frameControllers.set(sleepKey, controller);
+  const handle = _mountFrame(extension, surface, container, options, controller);
+  current = handle;
+  initialReady = handle.ready;
+  handle.record.stop = () => {
+    controller.dispose();
+    if (surface.type === 'panel' || surface.type === 'settings') _stoppedNote(extension, container);
+  };
+  _sleepPolicy.register({ key: sleepKey, extension: extensionKey, surface: surface.type, visible: controller.isVisible(), focused: controller.isFocused() });
+  if (surface.sleeps === false) controller.setBusy('stays', true);
+  if (_sounding) controller.setBusy('sound', true);
+  _refreshFrameVisibility();
+  return controller;
 }
 
 /** Where a stopped extension's panel or settings page was. */
@@ -1283,9 +1505,11 @@ function _stoppedNote(extension, container) {
   note.className = 'atmos-extension-stopped';
   const name = document.createElement('strong');
   name.textContent = extension.manifest?.displayName || extension.id;
-  note.append(name, document.createTextNode(_removedStops.has(key(extension))
-    ? ' stopped: you removed it. It\u2019s deleted when Atmos restarts.'
-    : ' stopped: you removed its approval. It\u2019s gone at the next start, unless you approve it again.'));
+  note.append(name, document.createTextNode(_forgottenStops.has(key(extension))
+    ? ' stopped: you stopped developing it from that folder.'
+    : _removedStops.has(key(extension))
+      ? ' stopped: you removed it. It\u2019s deleted when Atmos restarts.'
+      : ' stopped: you removed its approval. It\u2019s gone at the next start, unless you approve it again.'));
   container.appendChild(note);
 }
 
@@ -1327,8 +1551,6 @@ function _registerContribution(extension, surface) {
       label: surface.label,
       icon,
       default: surface.default,
-      // One Atmos ships with (core/built-in-extensions.json; none since 28 Oct): the panel Atmos opens on.
-      builtIn: extension.builtIn === true,
       // A panel with Core-drawn glass ("glass": true) follows the panels'
       // own blur and opacity (Glass in Settings → Appearance).
       panelAppearance: !!surface.glass,
@@ -1381,7 +1603,10 @@ function _registerContribution(extension, surface) {
         // Keys it declared ("keys": ["Space"]) pressed anywhere in Atmos
         // outside a text field (frames pass on keys that aren't typing).
         // In the background window they come from the desktop's (the relay).
-        if (!_inBackground) _takeBootKeys(extension, surface.keys, code => frame.post({ topic: 'key', payload: { code } }));
+        // A sleeping frame wakes for its key.
+        if (!_inBackground) _takeBootKeys(extension, surface.keys, code => {
+          void frame.wake().then(awake => { if (awake) frame.post({ topic: 'key', payload: { code } }); });
+        });
         const timeout = new Promise(resolve => setTimeout(() => resolve(false), BOOT_TIMEOUT_MS));
         if (!await Promise.race([frame.ready, timeout])) {
           console.warn(`[extension-frames] ${extension.kind} '${extension.id}' boot frame did not connect within ${BOOT_TIMEOUT_MS / 1000}s`);
@@ -1530,19 +1755,39 @@ export function mountSettingsWindow({ plugins = [], services = [], ref, containe
  * background frames. Resolves how many were loaded.
  */
 export async function loadApprovedExtensions(list = []) {
+  const shown = list.flatMap(extension => _forgetStopped(key(extension)));
   const plugins = list.filter(item => item.kind === 'plugin' && !_framed.has(key(item)));
   const services = list.filter(item => item.kind === 'service' && !_framed.has(key(item)));
-  const hadPanels = listPanelPlugins().length > 0;
   const count = _registerFramed({ plugins, services });
-  // The first panel there is: out of the empty state onto it, as startup
-  // does when there are panels (core/app.js).
-  if (!hadPanels && listPanelPlugins().length) {
-    document.getElementById('media-fullscreen')?.classList.remove('panel-host-empty');
-    ensureDefaultPanelPlugin();
-    restorePanelWorkspace();
-  }
+  for (const id of shown) if (isPanelPluginRegistered(id)) activatePanelPlugin(id);
+  ensureDefaultPanelPlugin(); // without the shell's windows: the first there is, or its panel was shown and it has none now
   await runBootHooks(); // only the new ones: the rest have run
   return count;
+}
+
+/** A developer folder you removed and are adding again: what it registered goes, so it registers as a new one. Its panels that were shown. */
+function _forgetStopped(ref) {
+  if (!_forgottenStops.delete(ref)) return [];
+  const shown = [];
+  for (const surface of _framed.get(ref)?.frame?.contributions || []) {
+    if (surface.surface === 'panel') { if (unregisterPanelPlugin(surface.id)) shown.push(surface.id); }
+    else if (surface.surface === 'settings') unregisterSettingsPanel(surface.id);
+    else if (surface.surface === 'boot') unregisterBootHook(ref);
+  }
+  _bootFrames.delete(ref);
+  for (const controller of [..._frameControllers.values()]) if (controller.extensionKey === ref) controller.dispose();
+  _elsewhere.delete(ref);
+  _framed.delete(ref);
+  _stopped.delete(ref);
+  return shown;
+}
+
+// The web engine's side in this page (its web-layer.js webFor), where the main process plugged one in.
+let _webFor = null;
+/** Before an extension that shows web pages is loaded: its engine's side in this page. */
+export async function readyWeb(plugins = []) {
+  if (_webFor || !plugins.some(item => item.access !== 'sandboxed' && item.permissions?.web === true && item.active !== false && item.enabled !== false)) return;
+  try { ({ webFor: _webFor } = await import('../../system/web/web-layer.js')); } catch (error) { console.warn('[extension-frames] no web engine here:', error.message); }
 }
 
 function _registerFramed({ plugins = [], services = [] }) {
@@ -1593,9 +1838,16 @@ export function stopExtensions(refs = [], { reason = 'approval' } = {}) {
     if (!extension || _stopped.has(ref)) continue;
     _stopped.add(ref);
     if (reason === 'removed') _removedStops.add(ref);
+    if (reason === 'forgot') _forgottenStops.add(ref);
     _midiListeners.delete(ref);
     count += 1;
     for (const record of [...(_frames.get(ref) || [])]) record.stop?.();
+    for (const controller of [..._frameControllers.values()]) {
+      if (controller.extensionKey !== ref || !controller.asleep) continue;
+      const surfaceType = controller.surfaceType;
+      controller.dispose();
+      if (surfaceType === 'panel' || surfaceType === 'settings') _stoppedNote(extension, controller.container);
+    }
     _exposed.delete(ref);
     // The keys its boot frame declared are yours again.
     _keyRemovers.get(ref)?.();
@@ -1769,16 +2021,32 @@ function _commandElsewhere(ref, name, action, input, timeout) {
  * showing, else its background frame, else any. Rejects when none does
  * (the extension isn't running, or handles it only in a surface that's away).
  */
-export function requestExtensionCommand(ref, name, action, input, { timeout = action === 'suggest' ? 2000 : 15000 } = {}) {
-  const record = _commandFrame(ref, name);
+export async function requestExtensionCommand(ref, name, action, input, { timeout = action === 'suggest' ? 2000 : 15000 } = {}) {
+  let record = _commandFrame(ref, name);
+  if (!record) {
+    const boot = _bootFrames.get(ref);
+    if (boot?.asleep) {
+      await Promise.race([boot.wake(), new Promise(resolve => setTimeout(resolve, 2000))]);
+      for (let tries = 0; tries < 100 && !record; tries += 1) {
+        record = _commandFrame(ref, name);
+        if (!record) await new Promise(resolve => setTimeout(resolve, 10));
+      }
+    }
+  }
   // Handled by its boot frame in the background window (step 4c), with nothing showing here that handles it.
   if (!record && _inShellDesktop && _elsewhere.has(ref)) return _commandElsewhere(ref, name, action, input, timeout);
   if (!record) {
     const what = _commandLabel(ref);
-    return Promise.reject(new Error(_framed.has(ref) && !_stopped.has(ref) && !_incompatible.has(ref) ? `Open ${what} to use rev/${name}.` : `${what} isn't running.`));
+    throw new Error(_framed.has(ref) && !_stopped.has(ref) && !_incompatible.has(ref) ? `Open ${what} to use rev/${name}.` : `${what} isn't running.`);
   }
-  if (action === 'suggest' && !record.commands.get(name)?.suggests) return Promise.resolve(null);
-  return record.bridge.requestCommand(action, name, input, timeout);
+  if (action === 'suggest' && !record.commands.get(name)?.suggests) return null;
+  const controller = _controllerOfRecord(record);
+  controller?.setBusy('command', true);
+  try {
+    return await record.bridge.requestCommand(action, name, input, timeout);
+  } finally {
+    controller?.setBusy('command', false);
+  }
 }
 
 /** For tests and diagnostics: the frames currently open, by extension. */
@@ -1793,7 +2061,7 @@ if (_relayed) {
   // A method a boot frame exposed, held here.
   onRelay('call', async ({ caller, target, payload }) => {
     await _registeredNow;
-    const service = await _awaitService(target);
+    const service = await _serviceFor(target, caller);
     if (!service) throw new Error(`${target} is not running or exposes nothing`);
     if (!service.methods.includes(payload.method)) throw new Error(`${target} does not expose '${payload.method}'`);
     // The caller the main process checked (the asking window speaks for it).
@@ -1810,7 +2078,11 @@ if (_inBackground || _inPanelWindow) {
   // A key a boot frame here declared, pressed in the desktop window.
   onRelay('key', async ({ target, payload }) => {
     await _registeredNow;
-    _bootFrames.get(target)?.post({ topic: 'key', payload: { code: payload.code } });
+    const frame = _bootFrames.get(target);
+    if (frame) {
+      const awake = await Promise.race([frame.wake(), new Promise(resolve => setTimeout(() => resolve(false), 2000))]);
+      if (awake) frame.post({ topic: 'key', payload: { code: payload.code } });
+    }
     return null;
   });
 }

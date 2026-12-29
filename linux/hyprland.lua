@@ -204,8 +204,8 @@ hl.config({
         blur     = { enabled = true, size = 8, passes = 2, new_optimizations = true },
         -- Backdrop Shadow (Settings → Appearance): drawn only where Atmos puts
         -- it, on the shell's windows (atmosShadow, below); every window is
-        -- ruled shadowless ("no-shadow-by-default"). Soft (29 October: "a bit
-        -- harsh"; 60% black falling off fast until then): a wide, gentle
+        -- ruled shadowless ("no-shadow-by-default"). Soft (29 October; 60% black falling off fast until then):
+        -- a wide, gentle
         -- falloff, a little below the window as if lit from above, lighter
         -- still on the windows without the keyboard.
         shadow   = { enabled = true, range = 40, render_power = 2, color = "rgba(0000004d)", color_inactive = "rgba(00000026)", offset = { 0, 6 } },
@@ -237,7 +237,7 @@ hl.config({
         -- where sudo runs), Hyprland can't set the monitor's mode, falls back
         -- to 640x480 and leaves Atmos small and the session stuck.
         disable_autoreload       = true,
-        -- The middle button never pastes (22 Dec: "such a dumb fucking feature"): as on Windows. For Linux's own way,
+        -- The middle button never pastes: as on Windows. For Linux's own way,
         -- in atmos-local.lua: hl.config({ misc = { middle_click_paste = true } })
         middle_click_paste       = false,
     },
@@ -324,8 +324,7 @@ hl.window_rule({
     no_shadow        = true,
     rounding         = 0,
 })
--- The command bar's, Alt+Tab's and the taskbar's flyouts' windows: made
--- once, as Atmos starts, and kept below the screen until they're shown
+-- The command bar's, Alt+Tab's and the taskbar's flyouts' windows: made once, as Atmos starts, and kept below the screen until they're shown
 -- (Atmos moves them in and out, each the size of what it draws). They map
 -- on the screen, drawing nothing, and are moved below it at once
 -- (atmosShell.opened): one mapped below every screen has no monitor to take
@@ -540,7 +539,7 @@ function atmosMax.maximise(window)
     if area == nil or window == nil or atmosOwn(window) or not window.floating then return false end
     if window.fullscreen == MAXIMISED then hl.dispatch(hl.dsp.window.fullscreen({ mode = "maximized", action = "unset", window = window })) end
     -- Where it goes back to: where it was, unless that was already (nearly) the whole area, as an app that opens at the
-    -- screen's size does (6 Dec, the user: Steam's maximise did nothing, "it's never in a window"); then centred.
+    -- screen's size does (6 Dec: Steam's maximise did nothing); then centred.
     local last = atmosMax.last[window.address]
     if last and last.width >= area.width * 0.9 and last.height >= area.height * 0.9 then last = nil end
     atmosMax.max[window.address] = last or centred(area)
@@ -602,8 +601,8 @@ function atmosMax.tick()
     end
     if atmosSnap and atmosSnap.state then atmosMax.squareCorners() end
 end
--- Every window's corners (27 October: "Could you add a slider for window
--- roundness", every window): Settings → Appearance → Style's Corners, the
+-- Every window's corners (27 October; every window):
+-- Settings → Appearance → Style's Corners, the
 -- theme's, which Atmos says (main.js _tellCorners, hypr.cjs corners), 10
 -- until it does. Square while maximised, snapped, tiled (edge to edge with
 -- the others) or fullscreen, as Windows 11 draws them; Atmos's own pages
@@ -828,7 +827,16 @@ function atmosSnap.follow(before, area)
     for address, snapped in pairs(atmosSnap.snapped) do
         local window = windowByAddress(address)
         if window and inZone(rectOf(window), snapped.rect) then
-            snapped.rect = atmosSnap.rect(snapped.zone, area)
+            -- One stretched keeps its share of the area.
+            local function share(at, from, length, to, room) return to + math.floor((at - from) * room / length + 0.5) end
+            local was = snapped.rect
+            if snapped.part and before and before.width > 0 and before.height > 0 then
+                local x, y = share(was.x, before.x, before.width, area.x, area.width), share(was.y, before.y, before.height, area.y, area.height)
+                snapped.rect = { x = x, y = y, width = share(was.x + was.width, before.x, before.width, area.x, area.width) - x,
+                    height = share(was.y + was.height, before.y, before.height, area.y, area.height) - y }
+            else
+                snapped.rect = atmosSnap.rect(snapped.zone, area)
+            end
             if snapped.rect then placeAt(window, snapped.rect) end
         else
             atmosSnap.snapped[address] = nil
@@ -840,8 +848,22 @@ function atmosSnap.state(window)
     if window == nil then return nil end
     if atmosMax.max[window.address] then return "top" end
     local snapped = atmosSnap.snapped[window.address]
-    if snapped and inZone(rectOf(window), snapped.rect) then return snapped.zone end
+    if snapped and (snapped.stretching or inZone(rectOf(window), snapped.rect)) then return snapped.zone end
     return nil
+end
+-- Its line with a neighbour pulled (the compositor says so: src/atmos/drag.cpp): still snapped, to the part it's left with.
+function atmosSnap.stretching(address)
+    local window, snapped = windowByAddress(address), atmosSnap.snapped[address]
+    if snapped and atmosSnap.state(window) then snapped.stretching = true end
+end
+function atmosSnap.stretched(address, width, height)
+    local window, snapped = windowByAddress(address), atmosSnap.snapped[address]
+    -- The least its app takes, for the grid not to ask for less.
+    atmosGrid.least[address] = window and { width = width, height = height + (atmosBars and atmosBars.height(window) or 0) }
+    if not snapped or not snapped.stretching then return end
+    snapped.stretching = nil
+    snapped.rect = rectOf(window) or snapped.rect
+    snapped.part = true
 end
 
 -- Super and the arrows, from each state (none: neither snapped nor
@@ -862,8 +884,7 @@ SNAP_KEYS = {
         ["top-right"] = "right", ["bottom-left"] = "minimise", ["bottom-right"] = "minimise", ["top-half"] = "restore",
         ["bottom-half"] = "minimise" },
 }
--- With the keyboard on Atmos's own desktop (a click on the desktop or the canvas, the last app closed; 6 Dec, the user:
--- "sometimes it just does nothing") the keys take the app window used last on the workspace, and give it the keyboard.
+-- With the keyboard on Atmos's own desktop (a click on the desktop or the canvas, the last app closed) the keys take the app window used last on the workspace, and give it the keyboard.
 function atmosSnap.key(direction)
     local window = hl.get_active_window()
     local minimised = window and window.workspace and window.workspace.name == MINIMISED_WORKSPACE
@@ -1094,8 +1115,7 @@ function atmosShell.barOpen(open)
     end
 end
 
--- Atmos's own windows on whole pixels (29 October: "sometimes when moving
--- the window, the window edge border kinda gets cut off and doesn't show").
+-- Atmos's own windows on whole pixels.
 -- At a scale like 1.25 a point is 1.25 pixels, so only every 4th point
 -- starts a pixel: Finance at y 303, 1310 tall, began at pixel 378.75 and
 -- ended at 2016.25, and Hyprland, rounding its box to whole pixels, drew it
@@ -1109,7 +1129,7 @@ end
 -- left be: their edge is the compositor's (src/atmos/bar.hpp CAtmosEdge), drawn on the
 -- screen's pixels. Maximised and snapped windows fill the work area as it is.
 -- (atmosGrid is a global so linux/tests/hyprland.test.cjs can drive it.)
-atmosGrid = { seen = {}, tried = {}, size = DISPLAY.windowGrid or 0, rest = {}, placed = {}, dragged = nil, free = false, glide = nil }
+atmosGrid = { seen = {}, tried = {}, size = DISPLAY.windowGrid or 0, rest = {}, off = { x = 0, y = 0 }, least = {}, dragged = nil, free = false, glide = nil }
 -- The points that make whole pixels at `scale`: 4 at 1.25 (5 pixels), 2 at 1.5, 1 at 1 or 2.
 function atmosGrid.step(scale)
     if type(scale) ~= "number" or scale ~= scale or scale <= 0 then return 1 end
@@ -1120,11 +1140,13 @@ function atmosGrid.step(scale)
     return 1
 end
 local function onGrid(value, origin, step) return origin + math.floor((value - origin) / step + 0.5) * step end
--- The window grid (23 Dec: "a sort of invisible grid the windows snap too that's customizable"; Settings → Desktop →
+-- The window grid (23 Dec; Settings → Desktop →
 -- Windows): a window you drag or resize comes to the nearest line as you let go, not while you drag. Off (size 0) unless
 -- chosen. Every app's windows, but only what you moved yourself: one that opens, or is snapped, isn't touched. Only the
 -- edges you moved go to a line; an app's size is left as it is by a drag. Beside another window, the gap from it instead. Alt held as you let go: left where it is.
--- The lines belong to the canvas: dragging the desktop moves them with the windows on them (atmosGrid.phase).
+-- The lines stand from the screen's corner: the desktop dragged comes back to them as you let go of it (atmosGrid.pan).
+-- With Alt held it's left there and they go with it (atmosGrid.off, how far). Never worked out from where the windows
+-- are: one resized with Alt, or snapped, took the lines with it (27 Dec).
 -- One gap everywhere, half a step: from the screen's edges and the taskbar, and between windows. So a left or top edge
 -- stands on a line, and a right or bottom one a gap before a line; near the screen's edge, a gap from that.
 local GLIDE_MS, GLIDE_STEP = 110, 8
@@ -1133,20 +1155,6 @@ function atmosGrid.fine(window)
     if not object(monitor) then monitor = hl.get_active_monitor() end
     if not object(monitor) or type(monitor.scale) ~= "number" then return 1, 0, 0 end
     return atmosGrid.step(monitor.scale), tonumber(monitor.x) or 0, tonumber(monitor.y) or 0
-end
--- Where the lines are now: where most of the windows on them stand (never `except`), else the screen's corner.
-function atmosGrid.phase(axis, step, windows, except, origin)
-    local count, best, most = {}, origin, 0
-    for _, window in ipairs(windows) do
-        local placed = window.address ~= except and atmosGrid.placed[window.address]
-        local rect = placed and placed[axis] and rectOf(window)
-        if rect then
-            local at = math.floor(rect[axis] - origin + 0.5) % step
-            count[at] = (count[at] or 0) + 1
-            if count[at] > most then best, most = origin + at, count[at] end
-        end
-    end
-    return best
 end
 -- The grid's step in points at `fine`: a whole number of what makes whole pixels (16 is 16 points at 125%, 15 at 133%).
 function atmosGrid.lines(fine) return math.max(fine, math.floor(atmosGrid.size / fine + 0.5) * fine) end
@@ -1157,7 +1165,7 @@ function atmosGrid.gaps(from, to, start, length, step, fine)
     return close(from - start) and start + gap or nil,
         close(start + length - to) and start + onGrid(length - gap, 0, fine) or nil
 end
--- The same beside another window (25 Dec: "why couldn't i just move the files there tho"): the gap from it, whatever its
+-- The same beside another window: the gap from it, whatever its
 -- size left its edge at, before any line. The nearest one's, among those beside `now` (sharing some of its other axis).
 function atmosGrid.beside(axis, now, windows, except, step, fine, origin)
     local size, across, breadth = "width", "y", "height"
@@ -1189,8 +1197,7 @@ function atmosGrid.go(window, x, y)
     local glide, passed = {}, 0
     local function turn()
         if atmosGrid.glide ~= glide then return end
-        -- Taken hold of again, or gone: left there.
-        if atmosSnap.pressed or not windowByAddress(window.address) then atmosGrid.glide = nil return end
+        if not windowByAddress(window.address) then atmosGrid.glide = nil return end
         passed = passed + GLIDE_STEP
         local left = 1 - math.min(1, passed / GLIDE_MS)
         local eased = 1 - left * left * left
@@ -1199,49 +1206,42 @@ function atmosGrid.go(window, x, y)
         local ok, timer = pcall(make, turn, { timeout = GLIDE_STEP, type = "oneshot" })
         if ok then glide.timer = timer else put(x, y) atmosGrid.glide = nil end
     end
+    -- The button down again meanwhile, wherever: there at once, never left on the way (atmosGrid.press).
+    function glide.finish()
+        atmosGrid.glide = nil
+        if windowByAddress(window.address) then put(x, y) end
+    end
     atmosGrid.glide = glide
     turn()
 end
 -- Let go after a drag (`moved`) or a resize of `window`, which stood at `before`. `zoomed`: the canvas zoomed out, where
--- the screen's edges aren't the canvas's.
-function atmosGrid.settle(window, before, moved, zoomed)
+-- the screen's edges aren't the canvas's. `among`: the windows it goes by, if not all of them; how
+-- far each edge has to go is then given back, nothing done.
+function atmosGrid.settle(window, before, moved, zoomed, among)
     local now = rectOf(window)
     if not now then return end
     local fine, originX, originY = atmosGrid.fine(window)
     local step = atmosGrid.lines(fine)
-    local windows = atmosCanvas.windows()
+    local windows = among or atmosCanvas.windows()
     local area = not zoomed and atmosMax.area
     local half = math.max(fine, math.floor(step / 2 / fine + 0.5) * fine)
-    local phaseX = atmosGrid.phase("x", step, windows, window.address, originX + half)
-    local phaseY = atmosGrid.phase("y", step, windows, window.address, originY + half)
+    local phaseX, phaseY = originX + half + atmosGrid.off.x, originY + half + atmosGrid.off.y
     local nearLeft, nearRight, nearTop, nearBottom
     if area then
         nearLeft, nearRight = atmosGrid.gaps(now.x, now.x + now.width, area.x, area.width, step, fine)
         nearTop, nearBottom = atmosGrid.gaps(now.y, now.y + now.height, area.y, area.height, step, fine)
     end
-    local besides = {}
     local function beside(axis, first, last, origin)
         if first or last and moved then return first, last end
         local one, other, near, far = atmosGrid.beside(axis, now, windows, window.address, step, fine, origin)
         -- Moved between two: the nearer one's gap.
         if moved and one and other then if near <= far then other = nil else one = nil end end
-        besides[axis] = one ~= nil or other ~= nil
         return one, last or other
     end
     nearLeft, nearRight = beside("x", nearLeft, nearRight, originX)
     nearTop, nearBottom = beside("y", nearTop, nearBottom, originY)
-    -- One set from the right or the bottom doesn't say where the lines are; nor, resized, one whose left or top edge
-    -- wasn't what moved (it stood anywhere, and the lines went to it: 25 Dec), unless it was on them already.
-    local was = atmosGrid.placed[window.address]
-    local function placed(axis, first, last)
-        -- Beside another: on a line only if that one's edge was.
-        if besides[axis] and moved then return first ~= nil and (first - (axis == "x" and phaseX or phaseY)) % step == 0 end
-        if moved then return first ~= nil or last == nil end
-        return math.abs(now[axis] - before[axis]) >= 1 or (was ~= nil and was[axis] == true)
-    end
-    atmosGrid.placed[window.address] = { x = placed("x", nearLeft, nearRight), y = placed("y", nearTop, nearBottom) }
     if moved then
-        -- Moved, never resized (25 Dec: "make it so they don't change size"; Atmos's own took a size to match until then).
+        -- Moved, never resized (25 Dec; Atmos's own took a size to match until then).
         local x = nearLeft or nearRight and nearRight - now.width or onGrid(now.x, phaseX, step)
         local y = nearTop or nearBottom and nearBottom - now.height or onGrid(now.y, phaseY, step)
         if x ~= now.x or y ~= now.y then atmosGrid.go(window, x, y) end
@@ -1251,11 +1251,41 @@ function atmosGrid.settle(window, before, moved, zoomed)
     local left, top = edge(now.x, before.x, nearLeft, phaseX), edge(now.y, before.y, nearTop, phaseY)
     local right = edge(now.x + now.width, before.x + before.width, nearRight, phaseX - half)
     local bottom = edge(now.y + now.height, before.y + before.height, nearBottom, phaseY - half)
+    if among then return left - now.x, top - now.y, right - now.x - now.width, bottom - now.y - now.height end
     if right - left < step or bottom - top < step then return end
     placeAt(window, { x = left, y = top, width = right - left, height = bottom - top })
 end
+-- Neighbours stretched together (atmosSnap.stretched) and let go: their line to the grid's as one, the gap as it is; left
+-- where it is if that would ask one for less than its app takes.
+function atmosGrid.line(line, others)
+    local first = line[1]
+    if not first then return end
+    local left, top, right, bottom = atmosGrid.settle(first.window, first.before, false, false, others)
+    if not left then return end
+    local by = { x = left ~= 0 and left or right, y = top ~= 0 and top or bottom }
+    local places = {}
+    for _, one in ipairs(line) do
+        local now, before = rectOf(one.window), one.before
+        if not now then return end
+        -- The edge pulled, by the line's way; the others stay.
+        local function pulled(at, size, across)
+            if math.abs(now[at] - before[at]) >= 1 then
+                now[at], now[size] = now[at] + by[across], now[size] - by[across]
+            elseif math.abs(now[size] - before[size]) >= 1 then
+                now[size] = now[size] + by[across]
+            end
+        end
+        pulled("x", "width", "x")
+        pulled("y", "height", "y")
+        if now.width < one.least.width or now.height < one.least.height then return end
+        table.insert(places, now)
+    end
+    if by.x == 0 and by.y == 0 then return end
+    for index, one in ipairs(line) do placeAt(one.window, places[index]) end
+end
 -- The button going down (atmosSnap.press): where each window stands, to know what moved once it's let go.
 function atmosGrid.press()
+    if atmosGrid.glide then atmosGrid.glide.finish() end
     if atmosGrid.size <= 0 or atmosGrid.held then return end
     local rest = {}
     for _, window in ipairs(windowsNow()) do
@@ -1266,39 +1296,64 @@ function atmosGrid.press()
         end
     end
     atmosGrid.rest = rest
-    for address in pairs(atmosGrid.placed) do if not rest[address] then atmosGrid.placed[address] = nil end end
 end
 -- One dragged while zoomed out, where the pointer is the compositor's (zoom.cpp says so as it's let go); or resized, from
 -- the place and size given (without Atmos's bar).
 function atmosGrid.dropped(address, left, top, width, height)
     local window = windowByAddress(address)
     if atmosGrid.size <= 0 or not snappable(window) or atmosMax.max[address] or atmosSnap.state(window) then return end
-    if atmosGrid.free then atmosGrid.placed[address] = nil return end
+    if atmosGrid.free then return end
     local bar = atmosBars and atmosBars.height(window) or 0
     atmosGrid.settle(window, left and { x = left, y = top - bar, width = width, height = height + bar }, left == nil, true)
 end
--- The desktop let go with Alt held (25 Dec: "canvas should probably lock in, at least if you hold alt"): everything glides,
--- together, the little it takes for the lines to stand from the screen's corner again. None on the lines yet: the window
--- you're in goes to one, and the rest with it.
-function atmosGrid.lock()
-    local windows = atmosCanvas.windows()
-    if #windows == 0 then return end
+-- The desktop let go: everything together, the little it takes to stand on the screen's lines again. No window on a line:
+-- the one you're in goes to one, and the rest with it. An edge that comes to the screen's or the taskbar keeps its gap
+-- from it, as one dropped there does, the lines with it (27 Dec: a right edge's line is the screen's edge itself). Alt
+-- held: left there, on whole pixels, the lines with it.
+function atmosGrid.pan()
+    local windows, moved = atmosCanvas.windows(), nil
+    for _, window in ipairs(windows) do
+        local before, now = atmosGrid.rest[window.address], rectOf(window)
+        if before and now and not moved then moved = { x = now.x - before.x, y = now.y - before.y } end
+    end
+    -- Only if it went anywhere: a click on it leaves what Alt left.
+    if not moved or math.abs(moved.x) < 2 and math.abs(moved.y) < 2 then return end
     local fine, originX, originY = atmosGrid.fine(windows[1])
     local step = atmosGrid.lines(fine)
     local half = math.max(fine, math.floor(step / 2 / fine + 0.5) * fine)
     local active, first = hl.get_active_window(), windows[1]
     for _, window in ipairs(windows) do if active and window.address == active.address then first = window end end
-    local function off(axis, origin)
+    -- How much further it goes.
+    local area = atmosMax.area
+    local function rest(axis, origin)
+        local lines = atmosGrid.off[axis] + moved[axis]
+        if atmosGrid.free then
+            atmosGrid.off[axis] = onGrid(lines, 0, fine) % step
+            return onGrid(lines, 0, fine) - lines
+        end
         local on = false
         for _, window in ipairs(windows) do
-            local placed = atmosGrid.placed[window.address]
-            on = on or placed and placed[axis]
+            local now = rectOf(window)
+            on = on or now and math.abs(now[axis] - onGrid(now[axis], origin + half + lines, step)) < 1
         end
-        local rect = rectOf(first)
-        local at = on and atmosGrid.phase(axis, step, windows, nil, origin + half) or rect and rect[axis] or origin + half
-        return onGrid(at, origin + half, step) - at
+        local at = on and lines or rectOf(first)[axis] - origin - half
+        local further, edge = onGrid(at, 0, step) - at, nil
+        local size, across, breadth = "width", "y", "height"
+        if axis == "y" then size, across, breadth = "height", "x", "width" end
+        for _, window in ipairs(area and windows or {}) do
+            local now = rectOf(window)
+            if now and now[across] < area[across] + area[breadth] and area[across] < now[across] + now[breadth] then
+                local from = now[axis] + further
+                local near, far = atmosGrid.gaps(from, from + now[size], area[axis], area[size], step, fine)
+                for _, by in ipairs({ near and near - from or false, far and far - from - now[size] or false }) do
+                    if by and (not edge or math.abs(by) < math.abs(edge)) then edge = by end
+                end
+            end
+        end
+        atmosGrid.off[axis] = onGrid(edge or 0, 0, fine) % step
+        return further + (edge or 0)
     end
-    local dx, dy = off("x", originX), off("y", originY)
+    local dx, dy = rest("x", originX), rest("y", originY)
     for _, window in ipairs(windows) do
         local now = rectOf(window)
         if now then
@@ -1320,31 +1375,29 @@ function atmosGrid.watch()
     atmosGrid.held, atmosGrid.dragged = false, nil
     local panned = atmosCanvas.grabbed
     atmosCanvas.grabbed = false
-    if panned and atmosGrid.free then atmosGrid.lock() return end
+    if panned then atmosGrid.pan() return end
     if not atmosGrid.free then
+        local resizes, settled = {}, {}
         for _, window in ipairs(atmosCanvas.windows()) do
             local before, now = atmosGrid.rest[window.address], rectOf(window)
             if before and now and not atmosMax.max[window.address] and not atmosSnap.state(window) then
                 local moved = math.abs(now.x - before.x) >= 2 or math.abs(now.y - before.y) >= 2
                 local resized = math.abs(now.width - before.width) >= 2 or math.abs(now.height - before.height) >= 2
                 -- Only by its edges: never one going back from a half or maximised to the size it had.
-                if resized and before.free and window.address ~= dragged then atmosGrid.settle(window, before, false)
+                if resized and before.free and window.address ~= dragged then table.insert(resizes, { window = window, before = before })
                 elseif moved and window.address == dragged then atmosGrid.settle(window, before, true) end
+                if resizes[#resizes] and resizes[#resizes].window == window then goto next end
             end
+            table.insert(settled, window)
+            ::next::
         end
-    elseif dragged then
-        atmosGrid.placed[dragged] = nil
-    end
-    -- The desktop dragged: Atmos's own go to whole pixels after it (tick, below), and an app's on the grid with them.
-    if not dragged then
-        for _, window in ipairs(atmosCanvas.windows()) do
-            local now = window.class ~= "atmos" and atmosGrid.placed[window.address] and rectOf(window)
-            if now then
-                local fine, originX, originY = atmosGrid.fine(window)
-                local x, y = onGrid(now.x, originX, fine), onGrid(now.y, originY, fine)
-                if x ~= now.x or y ~= now.y then placeAt(window, { x = x, y = y, width = now.width, height = now.height }) end
-            end
+        local line = {}
+        for _, one in ipairs(resizes) do
+            one.least = atmosGrid.least[one.window.address]
+            if one.least then table.insert(line, one) else atmosGrid.settle(one.window, one.before, false) end
         end
+        atmosGrid.line(line, settled)
+        atmosGrid.least = {}
     end
 end
 function atmosGrid.tick()
@@ -1421,11 +1474,10 @@ end
 atmosShell.active = nil
 -- A minimised window never keeps the keyboard. Given it (an app asking for attention: focus_on_activate; Atmos's own
 -- Electron windows do), Hyprland shows the minimised workspace over the screen, and the window there looks put back
--- but isn't (6 Dec, the user: Super+arrows did nothing to the Terminal). The keyboard goes to the app used last on the
+-- but isn't (6 Dec: Super+arrows did nothing to the Terminal). The keyboard goes to the app used last on the
 -- workspace, else Atmos's desktop; focusing either hides the minimised workspace again. Put back, a window is moved
 -- off it first (the taskbar, Alt+Tab), so it's never here then.
--- Given it again and again (11 Dec, the user: Alt+Tabbed-to windows "flash in and out in and out until you open a
--- specific one or super + d a couple times"; the log had a minimised Terminal handed the keyboard twice a second):
+-- Given it again and again (11 Dec: Alt+Tabbed-to windows went in and out until another was opened; the log had a minimised Terminal handed the keyboard twice a second):
 -- the third time within 3 s it's taken as wanted, and put back on the workspace shown, so the bounce ends.
 local bounced = { address = nil, times = 0, since = 0 }
 local function keyboardOffMinimised(window, reason)
@@ -1634,8 +1686,8 @@ hl.on("window.close", function(window)
         if (role == "leave" or role == "desktop") and atmosLeave then atmosLeave.set(false) end
     end
 end)
--- The desktop (Atmos's own window: the wallpaper, its panels) under every workspace, as on Windows (4 Dec: "i checked
--- workspace 2 and it didn't have it anyway, even though 1 did"): it moves to the one shown, the view staying there,
+-- The desktop (Atmos's own window: the wallpaper, its panels) under every workspace, as on Windows:
+-- it moves to the one shown, the view staying there,
 -- and goes under its apps. Not to the games' (3): a game covers it, and a fullscreen one is left alone.
 -- (atmosDesktopFollows is a global so linux/tests/hyprland.test.cjs can reach it.)
 function atmosDesktopFollows()
@@ -1669,8 +1721,7 @@ hl.on("window.fullscreen", function(window)
     atmosMax.fullscreened(window)
     atmosTaskbar.place(false)
 end)
--- An app's own minimise button (GTK's, Qt's, an X11 app's; 5 Dec, a tester on 2.0.7: "minimise, fullscreen and close
--- buttons are not compatible with any non atmos app"): minimised as Super+Down does it (minimiseFocusNext). Atmos's own windows are not.
+-- An app's own minimise button (GTK's, Qt's, an X11 app's): minimised as Super+Down does it (minimiseFocusNext). Atmos's own windows are not.
 hl.on("window.minimize", function(window, on)
     if on and object(window) and not atmosOwn(window) then minimiseFocusNext(window) end
 end)
@@ -1760,8 +1811,7 @@ function atmosBars.say(window, state)
 end
 
 -- ── The desktop as a canvas ──
--- 11 Nov: "could you make my background essentially an infinite canvas? So as well as being able to move the windows
--- I can also move essentially my view on their positions as a whole". Hyprland has no view to move, so the apps'
+-- The desktop as a canvas, the view moved over the windows. Hyprland has no view to move, so the apps'
 -- windows on the workspace move instead, all by the same amount:
 --   - a press on the bare desktop, held and moved, drags them with the pointer (the desktop page asks: grab, below;
 --     the compositor follows the pointer frame by frame: src/atmos/canvas.cpp);
@@ -1796,7 +1846,7 @@ function atmosCanvas.grab()
     atmosCanvas.grabbed = found and following == true
     return atmosCanvas.grabbed
 end
--- Zoomed (11 Nov: "could you let me zoom in and out like a canvas too?"): Super and the wheel anywhere, or the wheel
+-- Zoomed: Super and the wheel anywhere, or the wheel
 -- on the bare desktop (Atmos asks: hypr.cjs canvasZoom), zooms out around the pointer, the apps' windows drawn smaller
 -- (src/atmos/zoom.cpp, which has the pointer while it's zoomed out: the wheel, a drag, a click on a window to come
 -- back in to it, the right button or Esc to come back in where it is). Down the wheel is out, up is back in.
@@ -1818,7 +1868,7 @@ local function superUsed()
 end
 hl.bind("SUPER + mouse_down", function() superUsed() atmosCanvas.zoom(1) end)
 hl.bind("SUPER + mouse_up", function() superUsed() atmosCanvas.zoom(-1) end)
--- Its controls (12 Nov: "the controls could be improved", "it could feel a bit more intuitive"):
+-- Its controls:
 --   Super + a drag    the canvas moved from anywhere, over a window too (no bare desktop needed to take hold of it;
 --                     zoomed out, the compositor does the same: zoom.cpp)
 --   Super + Tab       every window in view: zoomed out just as far as that takes; again, back where you were (Super + A too)
@@ -1852,7 +1902,7 @@ function atmosCanvas.home()
     local found, done = pcall(bars.home)
     return found and done == true
 end
--- Super+Tab, in place of the workspaces (25 Dec: "we should probably just have one canvas"). Games keep a workspace of
+-- Super+Tab, in place of the workspaces. Games keep a workspace of
 -- their own (atmosGames): from one, it goes back to the canvas.
 function atmosCanvas.overview()
     local found, id = pcall(function() return tonumber(hl.get_active_workspace().id) end)
@@ -1866,8 +1916,8 @@ hl.bind("SUPER + A", atmosCanvas.fit)
 hl.bind("SUPER + 0", atmosCanvas.home)
 hl.bind("SUPER + minus", function() atmosCanvas.zoom(1) end)
 hl.bind("SUPER + equal", function() atmosCanvas.zoom(-1) end)
--- The desktop clicked stays under the apps (11 Nov: "they just minimize, it was an intentional feature, but now we use
--- it to drag it doesn't make sense"). Hyprland brings a floating window clicked to the top, on every press and after
+-- The desktop clicked stays under the apps.
+-- Hyprland brings a floating window clicked to the top, on every press and after
 -- saying who has the keyboard (InputManager.cpp processMouseDownNormal), and the desktop covers the screen: a click on
 -- it hid every app, and a drag of the canvas moved them out of sight. So after each press (atmosSnap.press), on the
 -- loop's next turn, Hyprland done: the desktop, if it has the keyboard, back at the bottom. Not while Atmos has brought
@@ -1884,8 +1934,8 @@ function atmosCanvas.noteActive(window, reason)
     atmosCanvas.syncKeepUnder()
 end
 -- Better than putting it back: the compositor refuses Hyprland's raise of the desktop while it stays under (keep_under),
--- so it never comes over the apps for a frame (11 Nov: "sometimes the windows seem to flash for a second when i drag
--- the desktop around"). Let go while Atmos brings it forward: said as the desktop gets the keyboard (above), before
+-- so it never comes over the apps for a frame.
+-- Let go while Atmos brings it forward: said as the desktop gets the keyboard (above), before
 -- Atmos raises it. The timer below stays as well (keep_under held back: ATMOS_BARS_WITHOUT=keep).
 function atmosCanvas.syncKeepUnder()
     local bars = atmosBars.plugin()
@@ -1943,7 +1993,7 @@ function atmosCanvas.reveal(window, reason)
     local dy = math.floor(intoView(rect.y, rect.height, area.y, area.height) + 0.5)
     if dx == 0 and dy == 0 then return end
     -- By whole steps of the window grid, a little further in than it takes: the lines stay where the screen's edges want
-    -- them (25 Dec: "the windows were snapping off-centered to the edges afterwards").
+    -- them.
     if atmosGrid.size > 0 then
         local step = atmosGrid.lines((atmosGrid.fine(window)))
         local function whole(by, size, span)
@@ -1956,6 +2006,103 @@ function atmosCanvas.reveal(window, reason)
     for _, other in ipairs(windows) do
         pcall(function() hl.dispatch(hl.dsp.window.move({ x = dx, y = dy, relative = true, window = other })) end)
     end
+end
+
+-- ── Order Windows ──
+-- The launcher's `order`: Atmos works out where each goes (core/system/shell/order-windows.cjs), as that's no work for
+-- the compositor's thread; here they're read, glided there, and put back as they were (`order undo`).
+atmosOrder = { before = nil, glide = nil }
+local ORDER_MS, ORDER_STEP = 380, 8
+-- "atmos-order <the work area> <gap> <the grid's step> <whole pixels>; <address> <x> <y> <width> <height> <playing>; …", the
+-- last used first, each with its title bar; "atmos-order zoomed" while the canvas comes back in from being zoomed out.
+function atmosOrder.windows()
+    if atmosCanvas.home() then return "atmos-order zoomed" end
+    local area, windows = atmosMax.area, atmosCanvas.windows()
+    if area == nil then return "atmos-order none" end
+    local fine = atmosGrid.fine(windows[1] or {})
+    local step = atmosGrid.size > 0 and atmosGrid.lines(fine) or math.max(fine, math.floor(32 / fine + 0.5) * fine)
+    local gap = atmosGrid.size > 0 and math.max(fine, math.floor(step / 2 / fine + 0.5) * fine) or step
+    table.sort(windows, function(a, b) return (a.focus_history_id or 0) < (b.focus_history_id or 0) end)
+    local said = { string.format("atmos-order %d %d %d %d %d %d %d", area.x, area.y, area.width, area.height, gap, step, fine) }
+    for _, window in ipairs(windows) do
+        -- One maximised wants the shape it had before.
+        local here, before = rectOf(window), atmosMax.max[window.address]
+        if here then
+            local size = before or here
+            said[#said + 1] = string.format("%s %.0f %.0f %.0f %.0f %d", window.address, here.x, here.y, size.width, size.height, window.inhibiting_idle and 1 or 0)
+        end
+    end
+    return table.concat(said, ";")
+end
+-- Their sizes at once, their places eased, all together.
+function atmosOrder.move(moves)
+    atmosGrid.glide = nil
+    local glide, passed = {}, 0
+    atmosOrder.glide = glide
+    local found, make = pcall(function() return hl.timer end)
+    local function put(eased)
+        for _, move in ipairs(moves) do
+            local window = windowByAddress(move.address)
+            if window then
+                local x, y = math.floor(move.from.x + (move.to.x - move.from.x) * eased + 0.5), math.floor(move.from.y + (move.to.y - move.from.y) * eased + 0.5)
+                if move.sized then
+                    hl.dispatch(hl.dsp.window.move({ x = x, y = y + atmosBars.height(window), window = window }))
+                else
+                    move.sized = true
+                    placeAt(window, { x = x, y = y, width = move.to.width, height = move.to.height })
+                end
+            end
+        end
+    end
+    local function turn()
+        if atmosOrder.glide ~= glide then return end
+        passed = passed + ORDER_STEP
+        -- Taken hold of meanwhile: there at once, not left halfway.
+        local left = atmosSnap.pressed and 0 or 1 - math.min(1, passed / ORDER_MS)
+        put(1 - left ^ 4)
+        if left > 0 then
+            local ok, timer = pcall(make, turn, { timeout = ORDER_STEP, type = "oneshot" })
+            if ok then glide.timer = timer return end
+            put(1)
+        end
+        atmosOrder.glide = nil
+    end
+    if not found or type(make) ~= "function" then passed = ORDER_MS end
+    turn()
+end
+-- `places`: { { address, x, y, width, height }, … }. `again`: the same order put better, so `undo` goes back past it.
+function atmosOrder.go(places, again)
+    local moves, before = {}, {}
+    for _, place in ipairs(places) do
+        local address = place[1]
+        local window = windowByAddress(address)
+        local from = snappable(window) and (window.fullscreen or 0) == 0 and rectOf(window)
+        if from then
+            before[address] = { rect = from, max = atmosMax.max[address], snapped = atmosSnap.snapped[address] }
+            atmosMax.max[address], atmosSnap.snapped[address] = nil, nil
+            moves[#moves + 1] = { address = address, from = from, to = { x = place[2], y = place[3], width = place[4], height = place[5] } }
+        end
+    end
+    if not again then atmosOrder.before, atmosOrder.off = before, atmosGrid.off end
+    atmosGrid.off = { x = 0, y = 0 }
+    atmosOrder.move(moves)
+end
+function atmosOrder.undo()
+    local before, moves = atmosOrder.before, {}
+    atmosOrder.before = nil
+    for address, was in pairs(before or {}) do
+        local window = windowByAddress(address)
+        local from = snappable(window) and (window.fullscreen or 0) == 0 and rectOf(window)
+        if from then
+            -- Maximised or snapped from here on, not once it's there: until it is, its size would be put on whole pixels (atmosGrid.tick).
+            atmosMax.max[address], atmosSnap.snapped[address] = was.max, was.snapped
+            moves[#moves + 1] = { address = address, from = from, to = was.rect }
+        end
+    end
+    if #moves == 0 then return "atmos-order none" end
+    atmosGrid.off = atmosOrder.off
+    atmosOrder.move(moves)
+    return "atmos-order back"
 end
 -- What the buttons do (the compositor runs this with the window's address).
 function atmosBars.act(address, action)
@@ -2014,6 +2161,8 @@ hl.bind("SUPER + L", hl.dsp.exec_cmd("/usr/bin/atmos-lock"))
 -- the compositor (atmosTell), as the switcher's keys are: atmos-control only
 -- where it couldn't (18 Nov: three processes a press until then).
 hl.bind("SUPER + V", function() atmosTell("clipboard") end)
+-- Order Windows (atmosOrder); again, back as they were.
+hl.bind("SUPER + O", function() atmosTell("order") end)
 -- The volume keys (PipeWire's wpctl, up to 100%), on the lock screen too and
 -- held down; Atmos shows the volume on its taskbar (taskbar-tray.js).
 local VOLUME = "/usr/bin/wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ "
@@ -2192,19 +2341,19 @@ for _, keys in ipairs({ "ALT + Alt_L", "ALT + Alt_R", "ALT + SHIFT + Alt_L", "AL
 end
 -- While Alt+Tab is open, its keys wherever the keyboard is (a
 -- web page that kept it, say), with Alt held or not: Esc lets go, Enter
--- chooses, the arrows move. Binds of their own, on only while it's open:
+-- chooses, the arrows move, Delete closes the lit one's window. Binds of their own, on only while it's open:
 -- Atmos turns them on and off with it (hypr.cjs switcherKeys), and off as it
 -- starts (one left on by an Atmos that ended); they go off too as Atmos's
 -- switcher or desktop window closes (window.close, above), and with
 -- rev/restack.
 local SWITCHER_KEYS = {
-    { "Escape", "cancel" }, { "Return", "commit" }, { "KP_Enter", "commit" },
+    { "Escape", "cancel" }, { "Return", "commit" }, { "KP_Enter", "commit" }, { "Delete", "close" },
     { "Left", "left" }, { "Right", "right" }, { "Up", "up" }, { "Down", "down" },
 }
 for _, entry in ipairs(SWITCHER_KEYS) do
     local key, verb = entry[1], entry[2]
     for _, mods in ipairs({ "", "ALT + ", "SHIFT + ", "ALT + SHIFT + " }) do
-        local bind = hl.bind(mods .. key, function() switcherSays(verb) end, { repeating = verb ~= "cancel" and verb ~= "commit" })
+        local bind = hl.bind(mods .. key, function() switcherSays(verb) end, { repeating = verb ~= "cancel" and verb ~= "commit" and verb ~= "close" })
         table.insert(atmosSwitcher.binds, bind)
     end
 end
@@ -2288,6 +2437,17 @@ hl.bind("SUPER + SHIFT + Q", function()
     local window = hl.get_active_window()
     if window == nil or isAtmos(window) then return end
     hl.dispatch(hl.dsp.window.close({ window = window }))
+end)
+-- Alt+F4, as Windows': the same, and with no window left (the desktop or the
+-- taskbar has the keyboard) the shutdown screen, Shut down lit; it's still held
+-- to choose. Never atmosLeave.press: pressed again and again to close
+-- everything, it must not log out. Not while Alt+Tab is open.
+hl.bind("ALT + F4", function()
+    if atmosSwitcher.active then return end
+    local window = hl.get_active_window()
+    local role = window and roleOf(window)
+    if window and not role then hl.dispatch(hl.dsp.window.close({ window = window })) return end
+    if (window == nil or role == "desktop" or role == "taskbar") and not atmosLeave.open then atmosTell("leave-shutdown") end
 end)
 
 -- Your own config: ~/.config/hypr/atmos-local.lua (or under

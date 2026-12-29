@@ -90,7 +90,7 @@ function readsAsAtmos(title) {
  * does, and what else can't be seen; spaces folded; 60 characters at most).
  * Null when it can't be one: empty, one that reads as Atmos's own
  * (readsAsAtmos), or one `taken` already (another window's, in any case).
- * Its panel stays in the desktop window then.
+ * It has another then (ownWindowName).
  */
 function ownWindowTitle(label, taken = []) {
   const title = withoutInvisibles(label)
@@ -100,6 +100,15 @@ function ownWindowTitle(label, taken = []) {
   if (!title || readsAsAtmos(title)) return null;
   const lower = title.toLowerCase();
   return [...taken].some(other => String(other).toLowerCase() === lower) ? null : title;
+}
+
+/**
+ * The title such a window has whatever its label: that label; one it can't have, with its panel's id after it
+ * ("Sable (my-panel)"); one that reads as Atmos's own, "App (my-panel)".
+ */
+function ownWindowName(label, id, taken = []) {
+  const short = String(label ?? '').slice(0, Math.max(0, 57 - id.length));
+  return ownWindowTitle(label, taken) || (short.trim() && ownWindowTitle(`${short} (${id})`, taken)) || ownWindowTitle(`App (${id})`, taken);
 }
 
 /** A sandboxed extension's panel window's id, for its panel's id; null when no window can have it (too long). */
@@ -165,9 +174,9 @@ function createPanelWindowHost({
       frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false, show,
       webPreferences: {
         preload, sandbox: true, contextIsolation: true, nodeIntegration: false,
-        // Web pages only in the window of the extension that shows them (Atmos Browser's); web-host.cjs checks the role again.
+        // Web pages only in the window of the extension that shows them (Atmos Browser's); its engine checks the role again (mayHostWeb).
         webviewTag: spec.web === true, spellcheck: false, defaultFontFamily: fontDefaults(),
-        // A web page's fullscreen fills this window and leaves the window as it was (DECISIONS, 9 November).
+        // A web page's fullscreen fills this window and leaves the window as it was.
         disableHtmlFullscreenWindowResize: spec.web === true,
         // An app's engine runs on while its window is hidden.
         backgroundThrottling: spec.resident !== true,
@@ -309,6 +318,12 @@ function createPanelWindowHost({
     for (const [id, entry] of open) {
       const window = list.find(item => item.kind === 'panel' && item.panel === id);
       if (!window) continue;
+      // Minimised, or back: its page is told (on a hidden workspace it still counts as visible to Chromium), and an idle extension there may sleep.
+      const away = window.workspace?.name?.startsWith('special:') === true;
+      if (away !== (entry.away === true)) {
+        entry.away = away;
+        if (!entry.contents.isDestroyed()) entry.contents.send('panel-window:away', away);
+      }
       if (!entry.placed) {
         entry.placed = true;
         const { x, y, width, height, maximized } = entry.place;
@@ -499,4 +514,4 @@ function createPanelWindowHost({
   };
 }
 
-module.exports = { createPanelWindowHost, ownWindowTitle, ownWindowId, readsAsAtmos };
+module.exports = { createPanelWindowHost, ownWindowTitle, ownWindowName, ownWindowId, readsAsAtmos };

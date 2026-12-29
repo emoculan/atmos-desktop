@@ -6,7 +6,8 @@
  * again; this page only asks.
  *
  *   Moving     Back (Alt+Left, Backspace), Forward (Alt+Right), Up (Alt+Up),
- *              Home (Alt+Home), the path typed (Ctrl+L), F5 again
+ *              Home (Alt+Home), F5 again; the bar (Ctrl+L with the path in it,
+ *              Ctrl+F empty): what starts with / or ~ is a path, anything else a search
  *   Choosing   arrows, Home/End, Page Up/Down, Shift for a range, Ctrl to
  *              move without choosing (Ctrl+Space chooses), Ctrl+A, typing a
  *              name's start
@@ -34,8 +35,10 @@ import { t, tc, errorText as localizedError, typeLabel as localizedTypeLabel, fo
 import { UI, placeIcon, kindIcon } from './icons.js';
 import { createView, ROW_SIZES } from './view.js';
 import { createPreview } from './preview.js';
+import { createFolderSizes } from './folder-sizes.js';
 import { openMenuAt, openMenu, closeOpenMenu } from '../../js/core/context-menu.js';
 import { createSong } from './song.js';
+import { convertKind } from './convert.js';
 import { tabDrag } from '../../js/sdk/tab-drag.js';
 import { placesDrag } from './places-drag.js';
 
@@ -45,8 +48,8 @@ const MAX_TABS = 32;
 const NOTICE_MS = 6000;
 const FAST_DEBOUNCE_MS = 30;  // fast search (the index): asked this long after a key, the newest only
 
-const errorText = code => localizedError(code, errorText(code));
-const typeLabel = item => localizedTypeLabel(typeLabel(item));
+const errorText = code => localizedError(code, M.errorText(code));
+const typeLabel = item => localizedTypeLabel(M.typeLabel(item));
 const countLabel = (n, one = 'item', many = 'items') => tc(n, one, many);
 
 export function createFilesApp(host, { api, windowed = false, pick = false, titleBar = false, onTitle = () => {}, closeWindow = () => {}, maximiseWindow = () => {} }) {
@@ -65,32 +68,23 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
         </div>
         <div class="files-pathbar">
           <div class="files-crumbs" role="navigation" aria-label="${t('Path')}"></div>
-          <input class="files-path-input" type="text" spellcheck="false" aria-label="${t('Path')}" hidden>
+          <input class="files-bar" type="text" spellcheck="false" autocomplete="off" aria-label="${t('Search, or a path')}" hidden>
+          <button type="button" class="files-bar-search" data-act="search" title="${t('Search (Ctrl+F)')}" aria-label="${t('Search')}">${UI.search}</button>
         </div>
-        <div class="files-actions" role="toolbar" aria-label="${t('Actions')}"${pick ? ' hidden' : ''}>
-          <button type="button" class="files-tool" data-act="new-folder" title="${t('New folder (Ctrl+Shift+N)')}" aria-label="${t('New folder')}">${UI.newFolder}</button>
-          <button type="button" class="files-tool" data-act="cut" title="${t('Cut (Ctrl+X)')}" aria-label="${t('Cut')}">${UI.cut}</button>
-          <button type="button" class="files-tool" data-act="copy" title="${t('Copy (Ctrl+C)')}" aria-label="${t('Copy')}">${UI.copy}</button>
-          <button type="button" class="files-tool" data-act="paste" title="${t('Paste (Ctrl+V)')}" aria-label="${t('Paste')}">${UI.paste}</button>
-          <button type="button" class="files-tool" data-act="rename" title="${t('Rename (F2)')}" aria-label="${t('Rename')}">${UI.rename}</button>
-          <button type="button" class="files-tool" data-act="delete" title="${t('Move to Trash (Delete)')}" aria-label="${t('Move to Trash')}">${UI.trash}</button>
-        </div>
-        <label class="files-search">${UI.search}<input type="search" placeholder="${t('Filter')}" spellcheck="false" aria-label="${t('Filter this folder')}"></label>
         <button type="button" class="files-tool files-subfolders" data-act="subfolders" title="${t('Search subfolders (Ctrl+Shift+F)')}" aria-label="${t('Search subfolders')}" aria-pressed="false">${UI.subfolders}</button>
         <div class="files-search-filters" hidden>
           <select class="files-search-type" aria-label="${t('Kind of file')}">${M.SEARCH_TYPES.map(([value, label]) => `<option value="${value ?? ''}">${t(label)}</option>`).join('')}</select>
           <select class="files-search-within" aria-label="${t('Modified')}">${M.SEARCH_WITHIN.map(([value, label]) => `<option value="${value ?? ''}">${t(label)}</option>`).join('')}</select>
         </div>
         ${pick ? '' : `<button type="button" class="files-tool" data-act="preview" title="${t('Preview (Alt+P)')}" aria-label="${t('Preview')}" aria-pressed="false">${UI.preview}</button>`}
-        <button type="button" class="files-tool" data-act="more" title="${t('More')}" aria-label="${t('More')}">${UI.more}</button>
       </div>
       <div class="files-body"></div>
       <footer class="files-status">
         <span class="files-count"></span>
         <span class="files-index" hidden></span>
-        <span class="files-away" hidden><button type="button" class="files-away-play" aria-label="${t('Play or pause')}"></button><button type="button" class="files-away-name" title="${t('Show in its folder')}"></button><span class="files-away-time"></span><button type="button" class="files-away-stop" title="${t('Stop')}" aria-label="${t('Stop')}">${UI.close}</button></span>
         <span class="files-notice" role="status" aria-live="polite"></span>
         <span class="files-transfer" hidden><span class="files-transfer-label"></span><span class="files-transfer-bar"><i></i></span><button type="button" class="files-transfer-cancel">${t('Cancel')}</button></span>
+        <span class="files-away" hidden><button type="button" class="files-away-play" aria-label="${t('Play or pause')}"></button><button type="button" class="files-away-name" title="${t('Show in its folder')}"></button><span class="files-away-time"></span><button type="button" class="files-away-stop" title="${t('Stop')}" aria-label="${t('Stop')}">${UI.close}</button></span>
       </footer>
       ${pick ? `<div class="files-pickbar">
         <span class="files-pick-asker"></span>
@@ -115,8 +109,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     tabsBar.addEventListener('dblclick', event => { if (event.target === tabsBar) maximiseWindow(); });
   }
   const crumbs = $('.files-crumbs');
-  const pathInput = $('.files-path-input');
-  const search = $('.files-search input');
+  const bar = $('.files-bar');
   const subfoldersButton = $('.files-subfolders');
   const searchFilters = $('.files-search-filters');
   const searchType = $('.files-search-type');
@@ -185,7 +178,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
       if (key === 'folder') return;
       setSort(key === prefs.sort.key ? { key, descending: !prefs.sort.descending } : { key, descending: false });
     },
-    onRange: (first, last) => wantThumbs(first, last),
+    onRange: (first, last, lastVisible) => { wantThumbs(first, last); wantFolderRange(first, lastVisible); },
     ...(pick ? {} : { onSongPlay: index => { const item = active.visible[index]; if (item && itemsHere(active)) void playSong(active, item); } }),
     onSongSeek: seconds => song.seek(seconds),
     onDragStart: (index, event) => dragStart(index, event),
@@ -196,7 +189,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     // Box selection: what was chosen when it began kept, and the rows it touches put with it (model.js boxSelection).
     onBoxStart: event => { boxing = { tab: active, base: new Set(active.selected), mode: M.boxMode({ ctrl: event.ctrlKey, shift: event.shiftKey }) }; },
     onBox: (rows, ends) => boxSelect(rows, ends),
-    onBoxEnd: () => { boxing = null; },
+    onBoxEnd: () => { const tab = boxing?.tab; boxing = null; finishFolderSizeSort(tab); },
   });
 
   // ── Places ────────────────────────────────────────────────────────────────
@@ -428,6 +421,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
       onAppMenu: (app, event) => appMenu(app, event),
       onCleared: () => { for (const each of tabs) if (each.location.kind === 'trash') void load(each, { keep: true }); void loadPlaces(); },
       say: text => notice(text),
+      switches: () => driveSwitches(),
     },
     onResize: width => { prefs.preview = { ...(prefs.preview || {}), width }; api.setPrefs({ preview: { width } }).catch(() => {}); },
     onEscape: () => view.focus(),
@@ -450,7 +444,8 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     button?.classList.toggle('active', on);
     button?.setAttribute('aria-pressed', String(on));
     if (keep && !!prefs.preview?.on !== on) { prefs.preview = { ...(prefs.preview || {}), on }; api.setPrefs({ preview: { on } }).catch(() => {}); }
-    if (on) schedulePreview(0);
+    if (on) { schedulePreview(0); if (active) active.sizeSelectionAsked = Date.now(); }
+    scheduleFolderSizes();
   }
   /** The drive `tab` is at the top of (the sidebar's row for it), or null: the panel shows its clean-up. */
   const driveHere = tab => (tab?.location.kind === 'folder' && [...sidebar.querySelectorAll('.files-drive .files-place')].map(button => button._place)
@@ -473,19 +468,23 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
       return { key: `none:${tab?.id}:${title}`, kind: 'none', title, icon: tab ? tabIcon(tab.location) : '' };
     }
     if (items.length > 1) {
-      const bytes = items.reduce((sum, item) => sum + (M.isFolder(item) ? 0 : item.size || 0), 0);
-      return { key: `many:${items.map(M.itemKey).join('\0')}`, kind: 'many', title: `${countLabel(items.length)}`, sub: '', icon: UI.copy, count: items.length, bytes };
+      const size = M.sizeLabel(items);
+      return { key: `many:${tab.id}:${tab.request}:${items.map(M.itemKey).join('\0')}:${size}`, kind: 'many', title: `${countLabel(items.length)}`, sub: '', icon: UI.copy, count: items.length, size, convert: convertOf(tab, items) };
     }
     const item = items[0];
-    const kind = M.isFolder(item) ? 'folder' : M.openRoute(item) === 'viewer' && M.extensionOf(item.name) !== 'svg' ? (M.kindOf(item) === 'video' ? 'video' : 'image')
+    const kind = item.kind === 'folder' ? 'folder' : M.isFolder(item) ? 'info' : M.openRoute(item) === 'viewer' && M.extensionOf(item.name) !== 'svg' ? (M.kindOf(item) === 'video' ? 'video' : 'image')
       : M.openRoute(item) === 'audio' ? 'audio' : lookable(item) ? 'text' : 'info';
     const thumb = tab.thumbs.get(M.itemKey(item));
+    const folderRows = kind === 'folder' ? M.folderRows(item) : [];
+    const path = pathOf(tab, item);
+    const base = `${tab.id}:${M.keyOf(path)}`;
     return {
-      key: `${kind}:${M.itemKey(item)}:${item.mtime ?? ''}:${item.size ?? ''}`, base: `${tab.id}:${M.itemKey(item)}`, kind, name: item.name, path: pathOf(tab, item),
-      sub: [typeLabel(item), M.isFolder(item) ? null : M.formatSize(item.size), formatDateLabel(M.formatDate(item.mtime))].filter(Boolean).join(' · '),
+      key: `${kind}:${base}:${item.mtime ?? ''}:${item.size ?? ''}:${kind === 'folder' ? JSON.stringify(folderRows) : ''}`, base, kind, name: item.name, path,
+      sub: [typeLabel(item), item.kind === 'folder' ? null : M.formatSize(item.size), formatDateLabel(M.formatDate(item.mtime))].filter(Boolean).join(' · '),
       icon: kindIcon(M.kindOf(item)), thumb: thumb || null,
+      convert: convertOf(tab, items),
       program: !!item.exec, // a script is shown as text; one that isn't text, its details
-      rows: kind === 'image' || kind === 'video' ? [] : propertyRows(tab, item).filter(([label]) => label !== 'Name'),
+      rows: kind === 'image' || kind === 'video' ? [] : [...folderRows, ...propertyRows(tab, item).filter(([label]) => label !== 'Name')],
     };
   }
   // Asked as the choice changes, a moment after (arrowing down a list shows the one you stop on).
@@ -561,14 +560,15 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
   function activate(tab) {
     if (active && active !== tab) active.scroll = view.scrollState();
     active = tab;
+    tab.sizeSelectionAsked = Date.now();
     if (!tab.loading && !tab.error) remember(tab);
-    search.value = tab.location.kind === 'search' ? tab.location.query : tab.filter;
+    endBar();
     drawSearchBar();
     render({ resetScroll: true });
     view.restoreScroll(tab.scroll);
     view.focus();
   }
-  // ── Dragging a tab along the strip (18 Dec: "moveable like the browser and terminal"): tab-drag.js ──
+  // ── Dragging a tab along the strip: tab-drag.js ──
   const tabDragging = tabDrag(tabsBar, {
     items: '.files-tab', ignore: '.files-tab-close',
     key: el => el.dataset.tabId,
@@ -626,7 +626,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     tab.filter = '';
     tab.then = then;
     if (location.kind !== 'search') tab.subfolders = false;
-    if (tab === active && !keepSearch) search.value = location.kind === 'search' ? location.query : '';
+    if (tab === active && !keepSearch) endBar();
     if (tab === active) drawSearchBar();
     void load(tab);
   }
@@ -663,6 +663,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     stopSearch(tab);
     const request = ++requestCount;
     tab.request = request;
+    tab.indexTotalsPending = null;
     requests.set(request, tab);
     tab.loading = true;
     tab.error = null;
@@ -740,27 +741,34 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
       select(tab, new Set([then.select]), then.select);
       revealKey(tab, then.select);
       if (then.rename) startRename(tab, then.select);
-      // A picture or a video another app opened: in the viewer, filling Files' window (Enter: the screen), over what it showed before.
+      // A picture or a video opened from elsewhere: in the viewer, filling Files' window (Enter: the screen), over what it showed before.
+      // A song: played in its row (left as it is if it's the one playing).
       const item = then.view && tab === active ? tab.visible[indexOfKey(tab, then.select)] : null;
       if (item && M.openRoute(item) === 'viewer') {
         viewer?.close();
         if (!await openInViewer(tab, item, { quick: true })) notice('That isn\u2019t an image or a video Atmos can show');
       }
+      if (item && M.openRoute(item) === 'audio' && !(song.now?.playing && M.samePath(song.now.path, pathOf(tab, item)))) await playSong(tab, item);
     }
   }
   /** The index's sizes for the folders in a tab's folder (everything indexed under each), into its entries. */
   async function folderTotals(tab, request) {
-    let list;
-    try { list = await api.indexFolderTotals(tab.location.path); } catch { return; }
-    if (tab.request !== request || !list.length) return;
+    const turn = {};
+    tab.indexTotalsPending = turn;
+    const entries = tab.entries;
+    let list = [];
+    try { list = await api.indexFolderTotals(tab.location.path); } catch { /* use the folder walk */ }
+    if (!indexOn || !tabs.includes(tab) || tab.request !== request || tab.indexTotalsPending !== turn) return;
+    tab.indexTotalsPending = null;
     const byKey = new Map(list.map(item => [M.keyOf(item.name), item.total]));
     let changed = false;
-    for (const entry of tab.entries) {
-      if (!M.isFolder(entry)) continue;
+    for (const entry of entries) {
+      if (entry.kind !== 'folder') continue;
       const total = byKey.get(M.keyOf(entry.name));
       if (total !== undefined && entry.total !== total) { entry.total = total; changed = true; }
     }
     if (changed) update(tab);
+    else if (tab === active) scheduleFolderSizes();
   }
 
   // ── Search (0e) ───────────────────────────────────────────────────────────
@@ -831,7 +839,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     const text = query.trim();
     const from = tab.location.kind === 'search' ? tab.location.path : tab.location.kind === 'folder' ? tab.location.path : null;
     if (from === null) return;
-    if (!text) { if (tab.location.kind === 'search') go(tab, { kind: 'folder', path: from }, { push: false }); return; }
+    if (!text) { if (tab.location.kind === 'search') go(tab, { kind: 'folder', path: from }, { push: false, keepSearch: true }); return; }
     const location = { kind: 'search', path: from, query: text, type: type || null, within: within || null };
     if (sameLocation(location, tab.location)) return;
     go(tab, location, { push: tab.location.kind !== 'search', keepSearch: true });
@@ -844,7 +852,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
   function fastSearch(tab, query) {
     const text = query.trim();
     const back = tab.location.fast ? tab.location.back : tab.location.kind === 'folder' ? tab.location.path : homePath();
-    if (!text) { if (tab.location.fast) go(tab, { kind: 'folder', path: back }, { push: false }); return; }
+    if (!text) { if (tab.location.fast) go(tab, { kind: 'folder', path: back }, { push: false, keepSearch: true }); return; }
     const location = { kind: 'search', path: homePath(), query: text, type: null, within: null, fast: true, back };
     if (sameLocation(location, tab.location)) return;
     go(tab, location, { push: !tab.location.fast, keepSearch: true });
@@ -855,15 +863,14 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     if (!tab || (tab.location.kind !== 'folder' && tab.location.kind !== 'search')) return;
     tab.subfolders = on;
     drawSearchBar();
-    if (on && search.value.trim()) searchFor(tab, search.value);
+    const text = queryOf(tab);
+    if (on && text.trim()) searchFor(tab, text);
     else if (!on && tab.location.kind === 'search') {
-      const text = search.value;
       go(tab, { kind: 'folder', path: tab.location.path }, { push: false });
       tab.filter = text;
-      search.value = text;
       update(tab);
     }
-    search.focus();
+    editSearch();
   }
   function drawSearchBar() {
     const tab = active;
@@ -871,7 +878,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     subfoldersButton.classList.toggle('active', on);
     subfoldersButton.setAttribute('aria-pressed', String(on));
     searchFilters.hidden = !on;
-    search.placeholder = indexOn ? t('Search your home') : on ? t('Search subfolders by name') : t('Filter');
+    bar.placeholder = t('{search}, or type a path', { search: t(indexOn ? 'Search your home' : on ? 'Search subfolders by name' : 'Filter this folder') });
     root.dataset.index = indexOn ? 'on' : 'off';
     if (tab?.location.kind === 'search') { searchType.value = tab.location.type || ''; searchWithin.value = tab.location.within || ''; }
   }
@@ -917,8 +924,9 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     if (!tab || tab.location.kind !== 'folder' || tab.loading) return;
     if (change.all || !Array.isArray(change.names)) { void load(tab, { keep: true }); return; }
     const where = tab.location.path;
+    const request = tab.request;
     api.infos(where, change.names).then(found => {
-      if (tab.location.kind !== 'folder' || !M.samePath(tab.location.path, where) || tab.loading) return;
+      if (tab.request !== request || tab.location.kind !== 'folder' || !M.samePath(tab.location.path, where) || tab.loading) return;
       // (Those shown first, in their order: sorting what's all but sorted takes a fraction of the time.)
       const byKey = new Map();
       for (const list of [tab.visible, tab.entries]) for (const entry of list) byKey.set(M.keyOf(entry.name), entry);
@@ -937,12 +945,114 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
   });
 
   /** `listOnly`: the same place, only what's in it changed (its path, the tabs and the sidebar stay as they're drawn). */
-  function update(tab, { resetScroll = false, listOnly = false } = {}) {
+  function update(tab, { resetScroll = false, listOnly = false, sizesOnly = false } = {}) {
     const searching = tab.location.kind === 'search';
     tab.visible = M.visibleEntries(tab.entries, { hidden: prefs.hidden, filter: searching ? '' : tab.filter, sort: searching ? { ...tab.searchSort, mixed: true } : prefs.sort });
     // Choosing: folders always (to go into), files only as the filter shows them, none when a folder is asked for.
     if (pickRequest) tab.visible = tab.visible.filter(item => M.isFolder(item) || (!pickRequest.directory && pickShowsName(item.name)));
-    if (tab === active) render({ resetScroll, listOnly });
+    if (tab === active) render({ resetScroll, listOnly, sizesOnly });
+  }
+
+  // ── Folder sizes ───────────────────────────────────────────────────────────
+  // Share the host scheduler across windows. The focused selection goes ahead of other work.
+  // A large selection is measured in batches while it is still wanted, with time between batches.
+  const MAX_SELECTED_FOLDERS = 64;
+  let sizeRange = null, sizeRangeAutomatic = false, sizeTimer = 0, sizeFrame = 0;
+  const sizeChanges = new Map();
+  const folderSizes = createFolderSizes({
+    maxRequests: 24,
+    read: (path, id, priority) => api.folderInfo(path, id, priority),
+    control: (id, priority) => api.controlFolderInfo(id, priority),
+    changed: folderSizeChanged,
+    idle: () => scheduleFolderSizes(12),
+  });
+  api.onFolderProgress?.(folderSizes.progress);
+  function folderSpec(tab, item, asked, priority = 0) {
+    const request = tab.request;
+    return { tab, item, asked, priority, path: pathOf(tab, item), valid: () => tabs.includes(tab) && !tab.loading && tab.request === request && tab.visible[indexOfKey(tab, M.itemKey(item))] === item };
+  }
+  function folderSizeChanged({ tab, item }, measured) {
+    const changes = sizeChanges.get(tab) || { measured: false, selected: false };
+    changes.measured ||= measured;
+    changes.selected ||= tab.selected.has(M.itemKey(item));
+    sizeChanges.set(tab, changes);
+    if (sizeFrame) return;
+    sizeFrame = requestAnimationFrame(() => {
+      sizeFrame = 0;
+      for (const [tab, { measured, selected }] of sizeChanges) {
+        if (!tabs.includes(tab)) continue;
+        const sort = tab.location.kind === 'search' ? tab.searchSort : prefs.sort;
+        if (measured && sort.key === 'size') {
+          tab.sizeSortLater = true;
+          if (finishFolderSizeSort(tab)) continue;
+        }
+        if (tab === active) {
+          view.setState({});
+          if (selected) drawCount(true);
+        }
+      }
+      sizeChanges.clear();
+    });
+  }
+  function finishFolderSizeSort(tab) {
+    if (!tab?.sizeSortLater || (tab === active && (boxing || renaming))) return false;
+    tab.sizeSortLater = false;
+    update(tab, { listOnly: true, sizesOnly: true });
+    return true;
+  }
+  function wantFolderRange(first, last) {
+    // The size sort may change the visible items even at the same scroll offset. Ask for that range
+    // too, but with the original request's time so it cannot expire its own freshly made sizes.
+    const asked = sizeRangeAutomatic && sizeRange?.tab === active ? sizeRange.asked : Date.now();
+    const scrolled = !sizeRangeAutomatic && sizeRange?.tab === active &&
+      (first !== sizeRange.first || last !== sizeRange.last);
+    sizeRangeAutomatic = false;
+    sizeRange = { tab: active, asked, first, last };
+    if (scrolled) {
+      // Drop offscreen work immediately. Wait for the scroll to settle before reading new rows.
+      folderSizes.retain(({ tab, item }) => {
+        const key = M.itemKey(item);
+        const index = indexOfKey(tab, key);
+        return tab === active && (tab.selected.has(key) || (index >= first && index <= last));
+      });
+    }
+    scheduleFolderSizes(scrolled ? 60 : 0);
+  }
+  function scheduleFolderSizes(delay = 12) {
+    clearTimeout(sizeTimer);
+    const tab = active;
+    if (!tab || tab.loading || tab.error || !itemsHere(tab)) {
+      folderSizes.want([]);
+      return;
+    }
+    sizeTimer = setTimeout(() => {
+      if (active !== tab || tab.loading) return;
+      const jobs = [], added = new Set();
+      const add = (item, asked) => {
+        if (!folderSizes.needs(item, asked) || added.has(item)) return;
+        const key = M.itemKey(item);
+        const priority = tab.selected.has(key) ? (key === tab.focus ? 2 : 1) : 0;
+        jobs.push(folderSpec(tab, item, asked, priority));
+        added.add(item);
+      };
+      const choiceAsked = tab.sizeSelectionAsked ?? null;
+      // The current selection can get real measurements even while an index query is in progress.
+      const focused = tab.visible[indexOfKey(tab, tab.focus)];
+      if (focused && tab.selected.has(tab.focus)) add(focused, choiceAsked);
+      if (sizeRange?.tab === tab) for (const item of tab.visible.slice(sizeRange.first, sizeRange.last + 1)) {
+        if (tab.selected.has(M.itemKey(item))) add(item, Math.max(choiceAsked ?? 0, sizeRange.asked));
+        else if (!tab.indexTotalsPending && (M.folderSizeMissing(item) || item.folderMeasuredAt !== undefined)) add(item, sizeRange.asked);
+      }
+      let remaining = MAX_SELECTED_FOLDERS;
+      for (const key of tab.selected) {
+        if (!remaining) break;
+        const item = tab.visible[indexOfKey(tab, key)];
+        if (!item || added.has(item) || !folderSizes.needs(item, choiceAsked)) continue;
+        add(item, choiceAsked);
+        remaining--;
+      }
+      folderSizes.want(jobs);
+    }, delay);
   }
 
   // ── Thumbnails ────────────────────────────────────────────────────────────
@@ -991,13 +1101,13 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
   });
 
   // ── Drawing ───────────────────────────────────────────────────────────────
-  function render({ resetScroll = false, listOnly = false } = {}) {
+  function render({ resetScroll = false, listOnly = false, sizesOnly = false } = {}) {
     const tab = active;
     if (!tab) return;
     const searching = tab.location.kind === 'search';
     view.setSort(searching ? tab.searchSort : prefs.sort);
     view.setFolders(searching);
-    view.setItems(tab.visible, { keepScroll: !resetScroll });
+    view.setItems(tab.visible, { keepScroll: !resetScroll, keepSizeAnchor: sizesOnly });
     view.setState({ selected: tab.selected, focus: tab.focus, cut: cutKeys(tab) });
     view.setThumbs(tab.thumbs, tab.programs);
     let message = null;
@@ -1005,7 +1115,14 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     else if (!tab.visible.length && !tab.loading) message = searching ? t('Nothing found') : tab.filter ? t('Nothing here matches') : tab.location.kind === 'trash' ? t('The Trash is empty') : t('This folder is empty');
     else if (!tab.visible.length) message = searching ? t('Searching…') : t('Loading…');
     view.setMessage(message);
-    drawCount();
+    sizeRangeAutomatic = sizesOnly;
+    if (!sizesOnly) {
+      sizeRange = null;
+      folderSizes.retain(job => job.tab === tab);
+      scheduleFolderSizes();
+    }
+    view.resendRange();
+    drawCount(sizesOnly);
     drawSong();
     if (listOnly) return;
     root.dataset.place = tab.location.kind;
@@ -1025,7 +1142,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
   function drawPath() {
     const tab = active;
     if (pathless(tab.location)) {
-      crumbs.replaceChildren(crumb({ label: locationLabel(tab.location), icon: tabIcon(tab.location) }, () => {}));
+      crumbs.replaceChildren(crumb({ label: locationLabel(tab.location), icon: tabIcon(tab.location) }, () => {}), ...filterPill(tab));
       return;
     }
     const pieces = M.segments(tab.location.path, homePath());
@@ -1041,14 +1158,23 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
       return [separator, button];
     }));
     if (searching) {
-      const pill = crumb({ label: `“${tab.location.query}”`, icon: UI.search }, () => search.focus());
+      const pill = crumb({ label: `“${tab.location.query}”`, icon: UI.search }, editSearch);
       if (tab.location.fast) pill.dataset.fast = '';
       pill.classList.add('files-crumb-search');
       pill.setAttribute('aria-current', 'page');
       pill.title = tab.location.fast ? t('Search results: by name, everywhere in your home (from the file index)') : t('Search results: by name, in this folder and every folder in it');
       crumbs.append(pill);
     }
+    crumbs.append(...filterPill(tab));
     crumbs.scrollLeft = crumbs.scrollWidth;
+  }
+  /** What this folder is filtered by, shown while the bar isn't being typed in. */
+  function filterPill(tab) {
+    if (!tab.filter) return [];
+    const pill = crumb({ label: `“${tab.filter}”`, icon: UI.search }, editSearch);
+    pill.classList.add('files-crumb-search');
+    pill.title = t('Only what matches is shown');
+    return [pill];
   }
   function crumb({ label, icon }, run) {
     const button = document.createElement('button');
@@ -1059,39 +1185,21 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     button.addEventListener('click', run);
     return button;
   }
-  /** The toolbar's actions, on or off for where you are and what's chosen (as their keys and menus are). */
-  function drawActions() {
-    const tab = active;
-    if (!tab || pick) return;
-    const chosen = selectedEntries(tab).length;
-    const onDisk = itemsHere(tab);
-    const changes = tab.writable || tab.location.kind === 'search';
-    const set = (act, on, title = null) => {
-      const button = root.querySelector(`.files-actions [data-act="${act}"]`);
-      button.disabled = !on;
-      if (title) { button.title = title; button.setAttribute('aria-label', title.replace(/ \(.*\)$/, '')); }
-    };
-    set('new-folder', writableFolder(tab));
-    set('cut', onDisk && chosen > 0 && changes);
-    set('copy', onDisk && chosen > 0);
-    set('paste', !!(clip || otherClip) && writableFolder(tab));
-    set('rename', chosen === 1 && onDisk && changes);
-    set('delete', chosen > 0 && (tab.location.kind === 'trash' || (onDisk && changes)), tab.location.kind === 'trash' ? t('Delete permanently (Delete)') : t('Move to Trash (Delete)'));
-  }
   // (Said again only when it's different: the same words set again are drawn again.)
   const sayCount = text => { if (countEl.textContent !== text) countEl.textContent = text; };
-  function drawCount() {
+  function drawCount(sizeUpdate = false) {
     drawPick();
-    drawActions();
-    schedulePreview();
+    schedulePreview(sizeUpdate ? 0 : 90);
     const tab = active;
     const chosen = selectedEntries(tab);
+    const size = chosen.length ? M.sizeLabel(chosen) : null;
     let text = countLabel(tab.visible.length);
     if (tab.location.kind === 'search' && tab.location.fast) {
       const done = tab.loading ? null : tab.lastFast;
       const count = countLabel(tab.visible.length, 'result', 'results');
       const parts = [tab.loading ? t('Searching…') : chosen.length ? t('{selected} of {total} selected', { selected: chosen.length.toLocaleString(), total: count }) : count];
       if (done && done.matched > done.items.length + (done.dropped || 0)) parts.push(t('the best {shown} of {total}', { shown: tab.visible.length.toLocaleString(), total: `${done.matched.toLocaleString()}${done.capped ? '+' : ''}` }));
+      if (size) parts.push(size);
       const note = done && M.indexListNote({ shown: done.items.length, dropped: done.dropped });
       if (note) parts.push(t('{shown} shown of {total}', { shown: done.items.length.toLocaleString(), total: (done.items.length + (done.dropped || 0)).toLocaleString() }));
       if (done?.problems?.length) parts.push(t('not understood: {problems}', { problems: done.problems.join(' ') }));
@@ -1113,14 +1221,13 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
       // Quietly: this one walked the folders (the index is off, or not there yet).
       if (!indexOn) parts.push(t('walked (the file index is off)'));
       text = parts.join(' · ');
-      if (chosen.length) text = t('{selected} of {total} selected', { selected: chosen.length.toLocaleString(), total: text });
+      if (chosen.length) text = t('{selected} of {total} selected', { selected: chosen.length.toLocaleString(), total: text }) + ' · ' + size;
       sayCount(text);
       return;
     }
     if (tab.visible.length !== tab.entries.length && !tab.loading) text += ` (${t('{count} hidden', { count: (tab.entries.length - tab.visible.length).toLocaleString() })})`;
     if (chosen.length) {
-      const bytes = chosen.reduce((sum, item) => sum + (M.isFolder(item) ? 0 : item.size || 0), 0);
-      text = `${t('{selected} of {total} selected', { selected: chosen.length.toLocaleString(), total: countLabel(tab.visible.length) })}${bytes ? ` · ${M.formatSize(bytes)}` : ''}`;
+      text = `${t('{selected} of {total} selected', { selected: chosen.length.toLocaleString(), total: countLabel(tab.visible.length) })} · ${size}`;
     }
     sayCount(text);
   }
@@ -1148,9 +1255,10 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
   const indexOfKey = (tab, key) => orderOf(tab).at.get(key) ?? -1;
   function select(tab, keys, focus = tab.focus, anchor = focus) {
     tab.selected = keys;
+    tab.sizeSelectionAsked = Date.now();
     tab.focus = focus;
     tab.anchor = anchor;
-    if (tab === active) { view.setState({ selected: keys, focus }); drawCount(); }
+    if (tab === active) { view.setState({ selected: keys, focus }); scheduleFolderSizes(0); drawCount(); }
   }
   function revealKey(tab, key) { if (tab === active) view.reveal(indexOfKey(tab, key)); }
   // A slow second click (18 Dec, as Windows): a click on the name of the one item already chosen, not
@@ -1233,6 +1341,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
       if (tab.location.kind === 'search') void load(tab, { keep: true });
       else update(tab);
     }
+    preview.drawSwitches();
     notice(on ? 'Hidden files shown' : 'Hidden files not shown');
   }
 
@@ -1326,7 +1435,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
 
   function propertyRows(tab, item, type = null) {
     const rows = [['Name', M.displayOf(item.name)], ['Type', type ? `${typeLabel(item)} (${type})` : typeLabel(item)]];
-    if (!M.isFolder(item)) rows.push(['Size', t('{size} ({bytes} bytes)', { size: M.formatSize(item.size), bytes: (item.size || 0).toLocaleString() })]);
+    if (item.kind !== 'folder') rows.push(['Size', t('{size} ({bytes} bytes)', { size: M.formatSize(item.size), bytes: (item.size || 0).toLocaleString() })]);
     if (tab.location.kind === 'trash') {
       rows.push(['From', item.original ? t('From {path}', { path: M.displayOf(item.original) }) : t('No record')], ['Moved to the Trash', item.mtime ? new Date(item.mtime).toLocaleString() : t('Unknown')]);
     } else {
@@ -1368,29 +1477,27 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     let viewed = false, sung = false;
     for (const item of files) {
       const route = M.openRoute(item);
-      const ownViewer = M.opensInViewer(item);
-      // One viewer for a batch of videos: the first, with the folder's others to step through.
-      // Images go to the desktop's default image app, each one selected.
-      if (ownViewer && (viewed || viewer)) continue;
-      if (ownViewer) viewed = true;
+      // Only one internal viewer per batch. Images with an external default still open individually.
+      const inViewer = route === 'viewer' && (M.opensInViewer(item) || await api.viewerFirst(pathOf(tab, item)).catch(() => true));
+      if (inViewer && (viewed || viewer)) continue;
       // One song at a time: the first.
       if (route === 'audio' && sung) continue;
       if (route === 'audio') sung = true;
-      await openFile(tab, item, route);
+      viewed = await openFile(tab, item, route, inViewer) || viewed;
     }
   }
 
   /**
    * Open, by where the file goes (model.js openRoute): Atmos's viewer for a
-   * video, the desktop's default app for an image, a song in its row
+   * video or an image with no external default, a song in its row
    * (playSong), else its app (gio open). Nothing is ever run.
    */
-  async function openFile(tab, item, route = M.openRoute(item)) {
+  async function openFile(tab, item, route, inViewer) {
     if (route === 'none') {
       notice(item.kind === 'link' ? t('“{name}” is a link to something that isn’t there', { name: M.displayOf(item.name) }) : t('“{name}” isn’t a file an app can open', { name: M.displayOf(item.name) }));
       return;
     }
-    if (M.opensInViewer(item) && await openInViewer(tab, item)) return;
+    if (inViewer && await openInViewer(tab, item)) return true;
     if (route === 'audio') { await playSong(tab, item); return; }
     await openWithApp(tab, item);
   }
@@ -1523,12 +1630,11 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     if (lookable(item) && await lookInside(tab, item, { quiet: true, focus: false })) return;
     const rows = propertyRows(tab, item);
     let title = M.displayOf(item.name);
-    if (M.isFolder(item)) {
-      const info = await api.folderInfo(pathOf(tab, item)).catch(() => null);
-      if (info) {
-        rows.splice(1, 0, ['Contains', `${info.capped ? `${t('at least')} ` : ''}${countLabel(info.items)}${info.folders ? ` ${t('({count} inside, all told)', { count: countLabel(info.folders, 'folder', 'folders') })}` : ''}`],
-          ['Size', `${info.capped ? `${t('at least')} ` : ''}${M.formatSize(info.bytes)}`]);
-      }
+    if (item.kind === 'folder') {
+      const spec = folderSpec(tab, item);
+      await folderSizes.info(spec);
+      if (tab !== active || !spec.valid()) return;
+      rows.splice(1, 0, ...M.folderRows(item).filter(([, value]) => value !== null));
     } else if (M.openRoute(item) === 'audio') {
       const tags = await api.audioInfo(pathOf(tab, item)).catch(() => null);
       if (tags?.title) title = tags.title;
@@ -1579,7 +1685,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     const list = found || await api.appsFor(path).catch(error => ({ apps: [], error: error.code }));
     if (list.blocked === 'program' || list.blocked === 'script') { await programDialog(tab, item, { why: list.blocked, type: list.type }); return; }
     const rows = [];
-    if (M.openRoute(item) === 'viewer') rows.push(row('Atmos Viewer', UI.eye, () => openInViewer(tab, item).then(shown => { if (!shown) notice('That isn\u2019t an image or a video Atmos can show'); })));
+    if (M.openRoute(item) === 'viewer') rows.push(row(list.apps?.some(app => app.default) ? 'Atmos Viewer' : 'Atmos Viewer (default)', UI.eye, () => openInViewer(tab, item).then(shown => { if (!shown) notice('That isn\u2019t an image or a video Atmos can show'); })));
     if (lookable(item)) rows.push(row('Atmos Files (as text)', UI.eye, () => lookInside(tab, item)));
     for (const app of list.apps || []) {
       rows.push(row(app.default ? t('{name} (default)', { name: app.name }) : app.name, UI.open, async () => {
@@ -1630,6 +1736,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
       renaming = null;
       const value = field.value.replace(/[\r\n]+/g, ' ').trim();
       field.remove();
+      finishFolderSizeSort(tab);
       view.focus();
       if (!commit || !value || value === text || field.value === shown) return; // not typed in: not renamed
       try {
@@ -1904,34 +2011,13 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     void load(tab, { keep: true });
   }
   const madeName = where => `\u201c${M.displayOf(M.baseOf(where))}\u201d`;
-  // What each kind of file can become (files-tools.cjs PRESETS, by id): the Convert to row, then the rest.
-  const CONVERT = {
-    video: [['mp4', 'MP4'], ['webm', 'WebM'], ['gif', 'GIF'], ['audio', 'MP3']],
-    audio: [['mp3', 'MP3'], ['opus', 'Opus'], ['flac', 'FLAC'], ['wav', 'WAV']],
-    image: [['png', 'PNG'], ['jpg', 'JPEG'], ['webp', 'WebP']],
-  };
-  const SAME_EXT = { mp4: ['mp4', 'm4v'], webm: ['webm'], gif: ['gif'], mp3: ['mp3'], opus: ['opus'], flac: ['flac'], wav: ['wav'], png: ['png'], jpg: ['jpg', 'jpeg'], webp: ['webp'] };
-  /** The kind every one of `items` is (image, video, audio: what ffmpeg converts), or null. */
-  function mediaKind(items) {
-    const kinds = new Set(items.map(item => (M.isFolder(item) ? null : M.kindOf(item))));
-    const [kind] = kinds;
-    return kinds.size === 1 && CONVERT[kind] ? kind : null;
+  /** What the panel needs to convert `items` (convert.js), when they're all of one kind ffmpeg converts; or null. */
+  function convertOf(tab, items) {
+    const kind = itemsHere(tab) ? convertKind(items) : null;
+    return kind && { items, kind, onConvert: chosen => convertItems(tab, items, chosen) };
   }
-  /** The Convert rows for `items` (one kind): a row of formats (not the one they all are), and the copies made smaller. */
-  function convertRows(tab, items, at) {
-    const kind = mediaKind(items);
-    if (!kind || !itemsHere(tab)) return [];
-    const exts = new Set(items.map(item => M.extensionOf(item.name)));
-    const formats = CONVERT[kind].filter(([id]) => !(exts.size === 1 && SAME_EXT[id === 'audio' ? 'mp3' : id]?.includes([...exts][0])));
-    // One row; its formats in a menu of their own (as Open with's apps), so the item menu stays short.
-    return [row('Convert\u2026', UI.convert, () => setTimeout(() => openMenuAt(at, [
-      ...formats.map(([id, label]) => row(id === 'audio' ? 'MP3 (its sound)' : label, UI.convert, () => convertItems(tab, items, id, label))),
-      ...(kind === 'video' ? [separator, row('Make a smaller copy', UI.down, () => convertItems(tab, items, 'smaller', 'a smaller copy'))] : []),
-      ...(kind === 'image' ? [separator, row('Make a half-size copy', UI.down, () => convertItems(tab, items, 'half', 'half size'))] : []),
-    ], { className: 'files-menu', title: t('Convert') }), 0))];
-  }
-  async function convertItems(tab, items, id, label) {
-    const results = await runTool(t('Converting to {label}', { label }), items.length, () => api.convert(items.map(item => pathOf(tab, item)), id));
+  async function convertItems(tab, items, { format, size, label }) {
+    const results = await runTool(t('Converting to {label}', { label }), items.length, () => api.convert(items.map(item => pathOf(tab, item)), format, size));
     if (!results) return;
     const made = results.filter(result => result.ok).map(result => result.to);
     const failed = results.filter(result => !result.ok && result.code !== 'ECANCELED');
@@ -2267,7 +2353,6 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
         ...(one && !folder && M.openRoute(one) !== 'none' ? [row('Open with\u2026', UI.open, () => chooseApp(tab, one, null, event))] : []),
         ...(one && M.canBeWallpaper(one) ? [row('Set as Wallpaper', UI.pictures, () => setWallpaper(tab, one))] : []),
         separator,
-        ...convertRows(tab, items, event),
         ...(one && isArchive(one) && writableFolder(tab) ? [row('Extract here', UI.archive, () => extractItem(tab, one))] : []),
         ...(tab.location.kind === 'folder' && writableFolder(tab) && !(one && isArchive(one)) ? [row('Compress to ZIP', UI.archive, () => zipItems(tab, items))] : []),
         ...(changeable ? [row('Move to\u2026', UI.showFolder, () => sendTo(tab, 'move'))] : []),
@@ -2295,16 +2380,11 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
   function showInFolder(tab, item) {
     go(tab, { kind: 'folder', path: M.parentOf(item.path) }, { then: { select: M.keyOf(item.name) } });
   }
-  /** Open Terminal Here: a terminal in this folder (Konsole, or Alacritty). */
-  async function openTerminal(tab) {
-    if (tab.location.kind !== 'folder') return;
-    try { await api.openTerminal(tab.location.path); } catch (error) { notice(M.errorText(error.code)); }
-  }
+  const pasteRow = tab => ((clip || otherClip) && writableFolder(tab) ? [row(t('Paste {count}', { count: countLabel((otherClip?.uris || clip.paths).length) }), UI.paste, () => paste(tab))] : []);
   function backgroundMenu(event) {
     const tab = active;
     if (tab.location.kind === 'search') {
       openMenuAt(event, [
-        { type: 'toggle', label: t('Show hidden files'), checked: prefs.hidden, run: on => setHidden(on), closeOnChange: true },
         row('Search again', UI.refresh, () => load(tab, { keep: true })),
       ], { className: 'files-menu' });
       return;
@@ -2318,41 +2398,25 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     }
     const star = starOf(tab.location.path);
     openMenuAt(event, [
-      row('Open Terminal Here', UI.terminal, () => openTerminal(tab)),
       ...(tab.writable ? [row('New folder', UI.newFolder, () => newFolder(tab)), row('New file', UI.newFile, () => newTextFile(tab))] : []),
-      ...((clip || otherClip) && tab.writable ? [row(t('Paste {count}', { count: countLabel((otherClip?.uris || clip.paths).length) }), UI.paste, () => paste(tab))] : []),
-      ...(tab.writable || clip || otherClip ? [separator] : []),
-      { type: 'toggle', label: t('Show hidden files'), checked: prefs.hidden, run: on => setHidden(on), closeOnChange: true },
+      ...(pick ? [] : [row('Open Terminal here', UI.terminal, () => { view.focus(); void terminalHere(tab); })]),
+      ...pasteRow(tab),
+      row('Undo', UI.undo, () => undo()),
+      ...(tab.writable || !pick ? [separator] : []),
       ...(star ? [row(star.label, star.icon, star.run)] : []),
       row('Copy path', UI.copy, () => copyPaths([tab.location.path])),
       row('Refresh', UI.refresh, () => load(tab, { keep: true })),
     ], { className: 'files-menu' });
   }
-  function moreMenu(event) {
-    openMenuAt(event, [
-      ...(writableFolder(active) ? [row('New file', UI.newFile, () => newTextFile(active))] : []),
-      row('Undo', UI.undo, () => undo()),
-      separator,
-      { type: 'toggle', label: t('Show hidden files'), checked: prefs.hidden, run: on => setHidden(on), closeOnChange: true },
-      ...indexRows(),
-    ], { className: 'files-menu' });
-  }
   /**
-   * "Index my files" and its options (10 Dec 2026: out of Settings, here where its search and its status line are):
-   * the options only while it's on. Not in the file chooser.
+   * On the system drive's page (cleanup.js): hidden files, and "Index my files" with its options, only while it's on.
    */
-  function indexRows() {
-    if (pickRequest || !api.setIndex || !indexState) return [];
-    const on = !!indexState.on;
+  function driveSwitches() {
+    const on = !!indexState?.on, option = (label, key) => ({ label: t(label), checked: !!indexState[key], run: value => changeIndex({ [key]: value }) });
     return [
-      separator,
-      { type: 'heading', label: t('File index') },
-      { type: 'toggle', label: t('Index my files'), checked: on, run: value => changeIndex({ on: value }), closeOnChange: true },
-      ...(on ? [
-        { type: 'toggle', label: t('Fast name search'), checked: !!indexState.fts, run: value => changeIndex({ fts: value }), closeOnChange: true },
-        { type: 'toggle', label: t('Include hidden folders'), checked: !!indexState.hidden, run: value => changeIndex({ hidden: value }), closeOnChange: true },
-        { type: 'toggle', label: t('Include code projects'), checked: !!indexState.includeRepos, run: value => changeIndex({ includeRepos: value }), closeOnChange: true },
-      ] : []),
+      { label: t('Show hidden files'), checked: prefs.hidden, run: value => setHidden(value) },
+      ...(indexState && api.setIndex ? [option('Index my files', 'on')] : []),
+      ...(on ? [option('Index hidden folders', 'hidden'), option('Index code projects', 'includeRepos')] : []),
     ];
   }
   async function changeIndex(change) {
@@ -2389,77 +2453,100 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     openMenuAt(event, rows, { className: 'files-menu' });
   }
 
-  // ── The path typed ────────────────────────────────────────────────────────
-  function editPath() {
-    const tab = active;
-    pathInput.hidden = false;
+  // ── The bar: a path typed, or a search ────────────────────────────────────
+  // One box over the path's pieces. What starts with / or ~ is a path, gone to on Enter; anything else is searched
+  // for (or filters the folder) as it's typed. Left, the pieces are back, a search or a filter among them.
+  const isPath = text => /^(\/|~(\/|$))/.test(text.trim());
+  const queryOf = tab => (tab.location.kind === 'search' ? tab.location.query : tab.filter);
+  function editBar(text) {
+    bar.hidden = false;
     crumbs.hidden = true;
-    pathInput.value = pathless(tab.location) ? '' : M.displayOf(tab.location.path);
-    pathInput.focus();
-    pathInput.select();
+    bar.value = text;
+    bar.focus();
+    bar.select();
   }
-  function endPathEdit() { pathInput.hidden = true; crumbs.hidden = false; }
-  pathInput.addEventListener('keydown', event => {
-    event.stopPropagation();
-    if (event.key === 'Escape') { event.preventDefault(); endPathEdit(); view.focus(); }
-    if (event.key === 'Enter') {
-      event.preventDefault();
-      const typedText = pathInput.value.trim();
-      let typedPath = typedText;
-      if (typedText === '~') typedPath = homePath();
-      else if (typedText.startsWith('~/')) typedPath = M.joinPath(homePath(), typedText.slice(2).replace(/\/+$/, '')) ;
-      else if (!typedText.startsWith('/')) { notice('Type a path from / or ~'); return; }
-      if (typeof typedPath === 'string' && typedPath.length > 1) typedPath = typedPath.replace(/\/+$/, '') || '/';
-      endPathEdit();
-      go(active, { kind: 'folder', path: typedPath });
-      view.focus();
-    }
+  function editPath() { editBar(pathless(active.location) ? '' : M.displayOf(active.location.path)); }
+  function editSearch() { editBar(queryOf(active)); }
+  function endBar() {
+    if (bar.hidden) return;
+    const typing = document.activeElement === bar;
+    bar.hidden = true;
+    crumbs.hidden = false;
+    if (typing) view.focus();
+  }
+  async function terminalHere(tab) {
+    try { await api.terminal(tab.location.path || homePath()); } catch (error) { notice(/^E(NOAPP|SPAWN)$/.test(error.code) ? t('No terminal found on this computer') : errorText(error.code)); }
+  }
+  function goTyped(text) {
+    endBar();
+    // / on its own: the Terminal, in this folder (the drive itself is in the sidebar). Choosing a file, it's a path.
+    if (text === '/' && !pick) { void terminalHere(active); return; }
+    let path = text === '~' ? homePath() : text.startsWith('~/') ? M.joinPath(homePath(), text.slice(2).replace(/\/+$/, '')) : text;
+    if (typeof path === 'string' && path.length > 1) path = path.replace(/\/+$/, '') || '/';
+    go(active, { kind: 'folder', path });
+    view.focus();
+  }
+  // Left for something else in the window; another window in front leaves it as it is.
+  bar.addEventListener('blur', () => { if (document.activeElement !== bar) endBar(); });
+  $('.files-pathbar').addEventListener('click', event => {
+    if (event.target !== crumbs && !event.target.classList.contains('files-pathbar')) return;
+    if (queryOf(active)) editSearch(); else editPath();
   });
-  pathInput.addEventListener('blur', endPathEdit);
-  $('.files-pathbar').addEventListener('click', event => { if (event.target === crumbs || event.target.classList.contains('files-pathbar')) editPath(); });
-
-  // ── The filter ────────────────────────────────────────────────────────────
-  search.addEventListener('input', () => {
-    const tab = active;
+  bar.addEventListener('input', () => {
+    const tab = active, text = bar.value;
+    clearTimeout(searchTimer);
+    if (isPath(text)) return;
     // The index on: everything in your home by name, as you type (the newest asked only).
     if (indexOn && tab.location.kind !== 'trash') {
-      clearTimeout(searchTimer);
-      searchTimer = setTimeout(() => fastSearch(tab, search.value), FAST_DEBOUNCE_MS);
+      searchTimer = setTimeout(() => fastSearch(tab, text), FAST_DEBOUNCE_MS);
       return;
     }
     if (tab.subfolders || tab.location.kind === 'search') {
       // Searched after a pause in typing; typing again ends the search running.
-      clearTimeout(searchTimer);
       if (tab.search && !tab.search.done) stopSearch(tab);
-      searchTimer = setTimeout(() => searchFor(tab, search.value), SEARCH_DEBOUNCE_MS);
+      searchTimer = setTimeout(() => searchFor(tab, text), SEARCH_DEBOUNCE_MS);
       return;
     }
-    tab.filter = search.value;
+    tab.filter = text;
     update(tab, { resetScroll: true });
   });
   for (const select of [searchType, searchWithin]) {
     select.addEventListener('change', () => {
       const tab = active;
       if (tab.location.kind === 'search') searchFor(tab, tab.location.query, { type: searchType.value || null, within: searchWithin.value || null });
-      else if (search.value.trim()) searchFor(tab, search.value, { type: searchType.value || null, within: searchWithin.value || null });
+      else if (queryOf(tab).trim()) searchFor(tab, queryOf(tab), { type: searchType.value || null, within: searchWithin.value || null });
     });
   }
-  search.addEventListener('keydown', event => {
+  bar.addEventListener('keydown', event => {
     event.stopPropagation();
+    const ctrl = event.ctrlKey || event.metaKey, lower = event.key.toLowerCase();
+    if (ctrl && lower === 'f' && event.shiftKey) { event.preventDefault(); setSubfolders(!(active.subfolders || active.location.kind === 'search')); return; }
+    if (ctrl && lower === 'f') { event.preventDefault(); editSearch(); return; }
+    if (ctrl && lower === 'l') { event.preventDefault(); editPath(); return; }
+    // Hidden files on or off from the box too (a search runs again with them).
+    if (ctrl && lower === 'h' && !event.shiftKey) { event.preventDefault(); setHidden(!prefs.hidden); return; }
+    if (isPath(bar.value)) {
+      if (event.key === 'Escape') { event.preventDefault(); endBar(); }
+      if (event.key === 'Enter') { event.preventDefault(); goTyped(bar.value.trim()); }
+      return;
+    }
     // Fast search's results: Enter opens the first (or the one chosen), Ctrl+Enter shows it in its folder.
     if (event.key === 'Enter' && active.location.fast && !active.loading) {
       event.preventDefault();
       clearTimeout(searchTimer);
       const item = selectedEntries(active)[0] || active.visible[0];
       if (!item) return;
-      if (event.ctrlKey || event.metaKey) showInFolder(active, item); else void openEntries(active, [item]);
+      if (ctrl) showInFolder(active, item); else void openEntries(active, [item]);
       return;
     }
-    if (event.key === 'F' && (event.ctrlKey || event.metaKey) && event.shiftKey) { event.preventDefault(); setSubfolders(!(active.subfolders || active.location.kind === 'search')); return; }
-    // Hidden files on or off from the box too (a search runs again with them).
-    if ((event.key === 'h' || event.key === 'H') && (event.ctrlKey || event.metaKey) && !event.shiftKey) { event.preventDefault(); setHidden(!prefs.hidden); return; }
-    if (event.key === 'Escape' && active.search && !active.search.done) { event.preventDefault(); cancelSearch(active); return; }
-    if (event.key === 'Escape') { search.value = ''; active.filter = ''; if (active.location.kind === 'search') go(active, { kind: 'folder', path: active.location.back || active.location.path }, { push: false }); else update(active); view.focus(); }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      if (active.search && !active.search.done) { cancelSearch(active); return; }
+      clearTimeout(searchTimer);
+      active.filter = '';
+      endBar();
+      if (active.location.kind === 'search') go(active, { kind: 'folder', path: active.location.back || active.location.path }, { push: false }); else update(active);
+    }
     if (event.key === 'Enter' || event.key === 'ArrowDown') { event.preventDefault(); view.focus(); if (active.visible.length && !active.selected.size) moveFocus('Home', event); }
   });
 
@@ -2470,14 +2557,8 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     if (button.dataset.act === 'back') back(active);
     else if (button.dataset.act === 'forward') forward(active);
     else if (button.dataset.act === 'up') up(active);
-    else if (button.dataset.act === 'more') moreMenu(event);
     else if (button.dataset.act === 'preview') setPreview(!preview.open);
-    else if (button.dataset.act === 'new-folder') void newFolder(active);
-    else if (button.dataset.act === 'cut') setClip(active, 'cut');
-    else if (button.dataset.act === 'copy') setClip(active, 'copy');
-    else if (button.dataset.act === 'paste') void paste(active);
-    else if (button.dataset.act === 'rename') { const one = selectedEntries(active); if (one.length === 1) startRename(active, M.itemKey(one[0])); }
-    else if (button.dataset.act === 'delete') void (active.location.kind === 'trash' ? eraseItems(active, selectedEntries(active)) : toTrash(active));
+    else if (button.dataset.act === 'search') editSearch();
     else if (button.dataset.act === 'subfolders') setSubfolders(!(active.subfolders || active.location.kind === 'search'));
   });
   // The mouse's own back and forward buttons.
@@ -2514,7 +2595,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
       const lower = key.toLowerCase();
       if (lower === 'l') return run(editPath);
       if (lower === 'f' && event.shiftKey) return run(() => setSubfolders(!(tab.subfolders || tab.location.kind === 'search')));
-      if (lower === 'f') return run(() => search.focus());
+      if (lower === 'f') return run(editSearch);
       if (lower === 'a') return run(() => select(tab, new Set(tab.visible.map(item => M.itemKey(item))), tab.focus));
       if (lower === 'c' && event.shiftKey) return run(() => copyChosenPaths(tab));
       if (lower === 'c') return run(() => setClip(tab, 'copy'));
@@ -2599,20 +2680,32 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     indexEl.textContent = indexText(line);
     indexEl.title = indexTitle(line);
   }
-  // Fast search is the search box's while the index is on and built (files-index.cjs).
+  // Fast search is the bar's while the index is on and built (files-index.cjs).
   const setIndexOn = status => {
     const on = !!status?.on && !!status?.stats;
     if (on === indexOn) return;
     indexOn = on;
+    for (const tab of tabs) {
+      if (on) {
+        if (tab.location.kind === 'folder' && !tab.loading && !tab.error) void folderTotals(tab, tab.request);
+      } else {
+        tab.indexTotalsPending = null;
+        let changed = false;
+        for (const item of tab.entries) if (item.kind === 'folder' && item.total !== undefined) { delete item.total; changed = true; }
+        if (changed) update(tab, { listOnly: true });
+      }
+    }
+    scheduleFolderSizes();
     drawSearchBar(); drawSidebar();
   };
-  // What it says last (its switch and options for the ⋯ menu: indexRows).
+  // What it says last (its switch and options on the drive's page: driveSwitches).
   let indexState = null;
   function gotIndex(status) {
     if (!status || typeof status !== 'object') return;
     indexState = status;
     showIndex(status);
     setIndexOn(status);
+    preview.drawSwitches();
   }
   api.onIndexProgress?.(gotIndex);
   void api.indexStatus?.().then(gotIndex, () => {});
@@ -2742,7 +2835,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     if (prefs.list) { view.setRowSize(prefs.list.row); view.setColumnWidths(prefs.list.columns); }
     if (pick && !await startPick()) return;
     if (!pick && prefs.preview) {
-      $('.files-body').style.setProperty('--files-preview-width', `${prefs.preview.width || 380}px`);
+      $('.files-main').style.setProperty('--files-preview-width', `${prefs.preview.width || 380}px`);
       if (prefs.preview.on) setPreview(true);
     }
     await loadPlaces();

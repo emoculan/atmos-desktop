@@ -1,0 +1,18 @@
+✔ packaged Linux scanner matches logical sizes, raw paths and a verified root (89.249383ms)
+✔ a broken packaged helper falls back to the worker and respects nested mounts (20.713156ms)
+✔ one worker bounds scans, pauses for transfers and keeps cancelled slots until close (1.379033ms)
+✔ a selection overtakes long walks even during a transfer (0.394446ms)
+✔ a full pool requeues a displaced walk only after its process exits (0.333958ms)
+✔ queue and pause time do not expire unrelated scans (25.269774ms)
+✔ a stuck child keeps its slot without stranding queued or future requests (40.31976ms)
+✔ busy hosts use one scan and unsupported kernels stop further launches (0.349547ms)
+✔ shutdown kills paused children, discards the queue and waits for close (0.542328ms)
+✔ partial counts never populate exact caches, incomplete or unsafe records fall back (0.438496ms)
+ℹ tests 10
+ℹ suites 0
+ℹ pass 10
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 214.362311

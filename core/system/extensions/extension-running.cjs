@@ -85,8 +85,8 @@ function createExtensionRunning({
   /** Extensions started just now (_loadApprovedNow's, or null): the pages register them, and their panels get windows. */
   function _tellLoaded(loaded) {
     if (!loaded) return;
+    _refreshPanelWindows(); // first: a panel the desktop doesn't know has a window, it shows on itself
     for (const win of _atmosWindows()) win.webContents.send('extensions:loaded', loaded);
-    _refreshPanelWindows();
   }
 
   // Third-party approval: the renderer passes the fingerprint it showed the
@@ -114,7 +114,7 @@ function createExtensionRunning({
    * stopped. The reverse of _loadApprovedNow; approving it again this
    * session takes a restart.
    */
-  function _stopNow(entry, { removed = false } = {}) {
+  function _stopNow(entry, { removed = false, why = removed ? 'removing' : 'approval removed for' } = {}) {
     const all = [..._catalog.list('plugins'), ..._catalog.list('services')];
     const before = new Set(all.filter(_isActive).map(refOf));
     if (!before.has(refOf(entry))) return [];
@@ -123,7 +123,7 @@ function createExtensionRunning({
     _resolveDependencyState();
     const stopped = all.filter(item => before.has(refOf(item)) && !_isActive(item)).map(refOf);
     _installBrowserPermissions(_activeEntries());
-    console.log(`[extensions] ${removed ? 'removing' : 'approval removed for'} ${refOf(entry)}; stopped ${stopped.join(', ')}`);
+    console.log(`[extensions] ${why} ${refOf(entry)}; stopped ${stopped.join(', ')}`);
     return stopped;
   }
 
@@ -148,6 +148,23 @@ function createExtensionRunning({
     return stopped;
   }
 
+  /**
+   * A developer folder forgotten in Settings: stops now, as a removed
+   * extension does. It leaves the catalog next (extension-developer.cjs), so
+   * nothing is kept against its id: the folder can be added again at once.
+   */
+  function _stopDeveloperNow(kind, id) {
+    const entry = _catalog.find(kind === 'plugin' ? 'plugins' : 'services', id);
+    if (!entry || entry.source !== 'developer') return [];
+    const stopped = _stopNow(entry, { why: 'no longer developing' });
+    _stoppedNow.delete(refOf(entry));
+    if (stopped.length) {
+      for (const win of _atmosWindows()) win.webContents.send('extensions:stopped', stopped, { reason: 'forgot' });
+      _refreshPanelWindows();
+    }
+    return stopped;
+  }
+
   _page.handle('extensions:revoke', [ROLE.desktop], async (_event, kind, id) => {
     const entry = _catalog.find(kind === 'plugin' ? 'plugins' : 'services', id);
     if (!entry || !['installed', 'previous'].includes(entry.source)) throw new Error('Only installed extensions have approvals');
@@ -167,7 +184,7 @@ function createExtensionRunning({
     return { restartRequired: false, stopped };
   });
 
-  return { loadApprovedNow: _loadApprovedNow, stopNow: _stopNow, stopRemovedNow: _stopRemovedNow };
+  return { loadApprovedNow: _loadApprovedNow, stopNow: _stopNow, stopRemovedNow: _stopRemovedNow, stopDeveloperNow: _stopDeveloperNow };
 }
 
 module.exports = { createExtensionRunning };

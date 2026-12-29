@@ -18,6 +18,10 @@ test('Turkish translator: catalogs, interpolation, counts, error codes and type 
   const tr = I.createTranslator('tr_TR.UTF-8');
   assert.equal(tr.language, 'tr');
   assert.equal(tr.t('Properties'), 'Özellikler');
+  assert.equal(tr.t('Calculating…'), 'Hesaplanıyor…');
+  assert.equal(tr.t('Size unavailable'), 'Boyut belirlenemedi');
+  assert.equal(tr.t('At least {size} (incomplete)', { size: '10 B' }), 'En az 10 B (eksik)');
+  assert.equal(tr.t('{size} (indexed estimate)', { size: '0 B' }), '0 B (dizin tahmini)');
   assert.equal(tr.t('“{name}” moved to the Trash', { name: 'a.txt' }), '“a.txt” Çöp Kutusuna taşındı');
   assert.equal(tr.t('Unknown key stays English'), 'Unknown key stays English');
   assert.equal(tr.count(1, 'item', 'items'), '1 öğe');
@@ -28,6 +32,16 @@ test('Turkish translator: catalogs, interpolation, counts, error codes and type 
   assert.equal(tr.typeLabel('JS source code'), 'JS kaynak kodu');
   assert.equal(tr.typeLabel('Folder'), 'Klasör');
   assert.equal(tr.typeLabel('PDF document'), 'PDF belgesi');
+});
+
+test('the combined bar, drive switches and conversion controls keep their Turkish labels', async () => {
+  const { t, count } = (await load()).createTranslator('tr');
+  assert.equal(t('Search, or a path'), 'Arama veya dosya yolu');
+  assert.equal(t('{search}, or type a path', { search: t('Filter this folder') }), 'Bu klasörü filtrele veya bir yol yazın');
+  assert.equal(t('Open Terminal here'), 'Burada Uçbirim Aç');
+  assert.equal(t('Index code projects'), 'Kod projelerini dahil et');
+  assert.equal(t('Format'), 'Biçim');
+  assert.equal(count(2, 'new file', 'new files'), '2 yeni dosya');
 });
 
 test('English translator keeps the source strings and English plurals', async () => {

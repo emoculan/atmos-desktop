@@ -1,0 +1,4 @@
+Error: Cannot find module '../../clean-start.cjs'
+- <tmp>/runtime/resources/app/core/system/files/host/files-sandbox.cjs
+    at Object.<anonymous> (<tmp>/runtime/resources/app/core/system/files/host/files-sandbox.cjs:32:24)
+subprocess.TimeoutExpired:

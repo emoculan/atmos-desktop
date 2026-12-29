@@ -4,7 +4,7 @@
  * what a frame hands over before its extension's own code sees it (the SDK,
  * from `atmosKeys` in its init) and which of a frame's keys the page takes
  * at all (takenFromFrames), what Core takes before a web page sees it
- * (web-policy.cjs shortcutFor, which requires this file), what Settings →
+ * (user-input.cjs shortcutFor, which requires this file), what Settings →
  * Hotkeys lists, and what Atmos Browser's new-tab page shows (its frame
  * reads the rows through the SDK: shortcutsForFrames). Plain data and pure
  * functions, for the page and for Node.
@@ -143,9 +143,10 @@ export const SESSION_ROWS = Object.freeze([
   { id: 'snip-screen', label: 'Screenshot of the screen', display: 'Super+Shift+F, Shift+Print' },
   { id: 'record', label: 'Record the screen, and stop', display: 'Super+Shift+R' },
   { id: 'clipboard', label: 'Clipboard history', display: 'Super+V' },
+  { id: 'order', label: 'Order Windows, and back', display: 'Super+O' },
   { id: 'lock', label: 'Lock', display: 'Super+L' },
   { id: 'switch-windows', label: 'Switch windows', display: 'Alt+Tab' },
-  { id: 'close-window', label: 'Close a pop-up', display: 'Super+Shift+Q' },
+  { id: 'close-window', label: 'Close the window, or shut down from the desktop', display: 'Alt+F4' },
   { id: 'canvas-pan', label: 'Move the canvas', display: 'Super+Drag, a drag of the desktop' },
   { id: 'canvas-zoom', label: 'Zoom the canvas', display: 'Super+Wheel, Super+-, Super+=' },
   { id: 'canvas-fit', label: 'Every window in view', display: 'Super+Tab, Super+A' },

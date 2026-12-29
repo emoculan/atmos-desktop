@@ -29,9 +29,12 @@ const path = require('path');
 const MAX_FILE = 64 * 1024;
 const MAX_ENTRIES = 2000;
 const MAX_ICON = 256 * 1024;
+const MAX_ONLY_ICON = 1024 * 1024; // …or this, for an app with no smaller one (osu!lazer's is 439 KB)
 const MAX_TEXT = 120;
 const DEPTH = 3;
 const ICON_SIZES = ['scalable', '256x256', '192x192', '128x128', '96x96', '64x64', '48x48', '32x32', '24x24', '16x16'];
+// Webcam test tools of v4l-utils, on every PC with Atmos (its ffmpeg brings them): not listed, unless the user has a file of their own for one.
+const PULLED_IN = new Set(['qv4l2.desktop', 'qvidcap.desktop']);
 const ICON_TYPES = Object.freeze({ '.png': 'image/png', '.svg': 'image/svg+xml' });
 /** What gtk-launch is given: hypr.cjs launchApp's own rule (no quotes, no shell or Lua characters). */
 const { DESKTOP_ID } = require('./hypr.cjs');
@@ -126,10 +129,10 @@ function createAppCatalog({ env = process.env, fsImpl = fs, lang = env.LANG || e
     return candidates.some(candidate => { try { fsImpl.accessSync(candidate, fs.constants.X_OK); return fsImpl.statSync(candidate).isFile(); } catch { return false; } });
   }
 
-  function iconFile(name) {
+  function iconFile(name, most = MAX_ICON) {
     if (!name) return null;
     const isImage = file => !!ICON_TYPES[path.extname(file).toLowerCase()];
-    const readable = file => { try { const stat = fsImpl.statSync(file); return stat.isFile() && stat.size <= MAX_ICON; } catch { return false; } };
+    const readable = file => { try { const stat = fsImpl.statSync(file); return stat.isFile() && stat.size <= most; } catch { return false; } };
     if (path.isAbsolute(name)) return isImage(name) && readable(name) ? name : null;
     if (!/^[A-Za-z0-9][A-Za-z0-9._+-]{0,200}$/.test(name)) return null;
     const { themes, pixmaps } = iconRoots(env, pixmapDirs);
@@ -151,11 +154,11 @@ function createAppCatalog({ env = process.env, fsImpl = fs, lang = env.LANG || e
   }
 
   function iconData(name) {
-    const file = iconFile(name);
+    const file = iconFile(name) || iconFile(name, MAX_ONLY_ICON);
     if (!file) return null;
     try {
       const bytes = fsImpl.readFileSync(file);
-      if (bytes.length > MAX_ICON) return null;
+      if (bytes.length > MAX_ONLY_ICON) return null;
       const type = ICON_TYPES[path.extname(file).toLowerCase()];
       // A PNG must look like one; an SVG must be XML text (an <img> never runs its scripts).
       if (type === 'image/png' && bytes.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') return null;
@@ -177,11 +180,11 @@ function createAppCatalog({ env = process.env, fsImpl = fs, lang = env.LANG || e
   function build() {
     const seen = new Set();
     const apps = [];
-    for (const dir of applicationDirs(env)) {
+    for (const [at, dir] of applicationDirs(env).entries()) {
       for (const { id, file } of filesIn(dir)) {
         if (seen.has(id) || apps.length >= MAX_ENTRIES) continue;
         seen.add(id); // the first of an id wins, a Hidden one included
-        if (!DESKTOP_ID.test(id)) continue;
+        if (!DESKTOP_ID.test(id) || (at > 0 && PULLED_IN.has(id))) continue;
         let text;
         try {
           const stat = fsImpl.statSync(file);
@@ -198,6 +201,7 @@ function createAppCatalog({ env = process.env, fsImpl = fs, lang = env.LANG || e
           name,
           generic: clean(localised(entry, 'GenericName', lang) || localised(entry, 'Comment', lang) || ''),
           keywords: list(localised(entry, 'Keywords', lang)).map(clean).filter(Boolean).slice(0, 12),
+          categories: list(entry.Categories).slice(0, 24),
           icon: iconData(unescape(entry.Icon || '')),
           wmClass: clean(entry.StartupWMClass || ''),
           // Steam's shortcut for a game (Exec=steam steam://rungameid/<id>): its window is found by the id.

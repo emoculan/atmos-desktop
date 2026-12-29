@@ -13,7 +13,7 @@
 #                                (the default)
 #
 #   1. Makes greetd the login screen (tuigreet, remembering the Atmos
-#      session) in place of gdm, sddm, lightdm or ly, which it switches off.
+#      session) in place of the one you have, which it switches off.
 #      When the computer starts, greetd signs you in without asking and the
 #      session opens on Atmos's lock screen (the same as Super+L), which asks
 #      your password before Atmos starts (atmos-session --locked). Logging
@@ -32,7 +32,8 @@
 #      what to add there, and doesn't.
 #
 # It never touches disks, partitions or the bootloader. Every file it
-# replaces is kept beside it as <file>.atmos-backup. Installed as
+# replaces is kept beside it as <file>.atmos-backup, and one you changed
+# since, when it's run again, as <file>.atmos-edited. Installed as
 # /usr/bin/atmos-setup by the atmos-desktop package (linux/PKGBUILD).
 set -euo pipefail
 
@@ -51,15 +52,32 @@ note() { printf '    %s\n' "$*"; }
 die()  { printf '\033[31mxx %s\033[0m\n' "$*" >&2; exit 1; }
 warn() { printf '\033[33m!! %s\033[0m\n' "$*" >&2; }
 run()  { if [ "$DRY" = 1 ]; then note "would run: $*"; else "$@"; fi; }
-# Put $1 (a file) at $2 (a system path), keeping what was there.
+# What Atmos wrote last at each system path ("<sha256>  <path>"), so a file you changed since is told from its own.
+WRITTEN=/var/lib/atmos/written
+sum()  { sha256sum < "$1" | cut -d' ' -f1; }
+ours() { grep -qsxF "$(sum "$1")  $1" "$WRITTEN"; }
+wrote() {
+  if [ "$DRY" = 1 ] || ours "$1"; then return; fi
+  { awk -v path="$1" 'substr($0, 67) != path' "$WRITTEN" 2>/dev/null || true; printf '%s  %s\n' "$(sum "$1")" "$1"; } > "$tmp/written"
+  sudo install -D -m 0644 "$tmp/written" "$WRITTEN"
+}
+# Put $1 (a file) at $2 (a system path), keeping what was there: yours from before Atmos as .atmos-backup, and Atmos's
+# own that you changed since as .atmos-edited (.~1~ and on for the ones before).
 # PUT_CHANGED: 1 once it put something new there.
 put()  {
   local from=$1 to=$2 mode=${3:-0644}
   PUT_CHANGED=0
-  if [ -e "$to" ] && cmp -s "$from" "$to"; then note "$to: already in place"; return; fi
-  if [ -e "$to" ] && [ ! -e "$to.atmos-backup" ]; then run sudo cp -a "$to" "$to.atmos-backup"; fi
+  if [ -e "$to" ] && cmp -s "$from" "$to"; then note "$to: already in place"; wrote "$to"; return; fi
+  if [ -e "$to" ] && ! ours "$to"; then
+    if [ ! -e "$to.atmos-backup" ]; then run sudo cp -a "$to" "$to.atmos-backup"
+    else
+      run sudo cp -a --backup=numbered "$to" "$to.atmos-edited"
+      warn "$to had changes: they're kept in $to.atmos-edited"
+    fi
+  fi
   run sudo install -D -m "$mode" "$from" "$to"
   PUT_CHANGED=1
+  wrote "$to"
   note "$to"
 }
 
@@ -96,11 +114,28 @@ TOML
     printf '\n%s\n# (atmos-setup --lock-screen: Atmos'"'"'s lock screen when the computer starts.)\n' "$LOGIN_CHOSEN"
   fi
 }
+# The login screens switched on: whichever display-manager.service stands for (every one but ly claims that name), and
+# ly's, which is one for each console.
+login_screens() {
+  local unit
+  for unit in "$(readlink /etc/systemd/system/display-manager.service 2>/dev/null)" /etc/systemd/system/multi-user.target.wants/ly@*.service; do
+    unit=${unit##*/}; unit=${unit%.service}
+    case "$unit" in ''|greetd|'ly@*') ;; *) printf '%s\n' "$unit" ;; esac
+  done
+}
 # The choice in a config there already: login only where that line is, whole.
 chosen_before() { if [ -r "$1" ] && grep -qxF "$LOGIN_CHOSEN" "$1"; then echo login; else echo lock; fi; }
 # Whether you can be named there; else the login screen.
 me=$(id -un)
 name_ok() { [[ $me =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; }
+
+# NVIDIA's packages (step 3) go in only beside NVIDIA's driver, the kernel's part of it (any version, Arch's or
+# the AUR's): nvidia-utils keeps nouveau from loading, so put in without the
+# driver it would leave the card with none, and the screen black.
+nvidia_driver() {
+  [ -d "${ATMOS_SYS:-/sys}/module/nvidia" ] || [ -n "$(find "${ATMOS_MODULES:-/usr/lib/modules}" -name 'nvidia.ko*' -print -quit 2>/dev/null)" ]
+}
+if [ -n "${ATMOS_SETUP_NVIDIA:-}" ]; then nvidia_driver && echo driver || echo none; exit 0; fi # for atmos-setup.test.cjs
 
 # ATMOS_SETUP_GREETD=<a config>: the config written over it, printed, nothing
 # else done (atmos-setup.test.cjs).
@@ -116,6 +151,20 @@ fi
 [ -x /usr/bin/atmos-session ] || die "The atmos-desktop package isn't installed: curl -fsSL https://atmos.you/install | bash (or linux/install.sh from Atmos's source)."
 [ "$DRY" = 1 ] && say "Dry run: nothing will change"
 
+# An update to one who kept their own login screen: it stays, and nothing's set up. install.sh sees to that itself, but
+# 2.0.27's, which its Update button runs, starts this whatever's there. A new install, one cut short (setup-due), or a
+# screen asked for goes on.
+KEPT=
+if [ -n "${ATMOS_FROM_INSTALL:-}" ] && [ -z "$BOOT" ] && [ ! -e "$HOME/.local/state/atmos/setup-due" ] \
+  && ! systemctl is-enabled greetd.service >/dev/null 2>&1 \
+  && grep -aE '\[ALPM\] (installed|upgraded|reinstalled) atmos-desktop \(' /var/log/pacman.log 2>/dev/null | tail -n 1 | grep -q '\] upgraded '; then
+  KEPT=$(login_screens | head -n 1)
+fi
+if [ -n "$KEPT" ]; then
+  warn "Your login screen, $KEPT, stays: leave greetd off, and choose Atmos where you sign in"
+  exit 0
+fi
+
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 
 # ── 1. The login screen ──────────────────────────────────────────────────
@@ -130,11 +179,15 @@ greetd_config "$BOOT" "$me" > "$tmp/config.toml"
 put "$tmp/config.toml" "$greetd"
 if [ "$BOOT" = lock ]; then note "when the computer starts: Atmos's lock screen, signed in as $me (atmos-setup --login-screen: tuigreet)"
 else note "when the computer starts: the login screen (atmos-setup --lock-screen: Atmos's lock screen)"; fi
-for dm in gdm sddm lightdm ly lxdm; do
-  if systemctl is-enabled "$dm.service" >/dev/null 2>&1; then
-    note "$dm is the login screen now: switching it off for greetd"
-    run sudo systemctl disable "$dm.service"
-  fi
+# Which there was, for atmos-remove: an empty file, none.
+screens=$(login_screens)
+if [ "$DRY" = 0 ] && { [ -n "$screens" ] || { [ ! -e /var/lib/atmos/login-screen ] && ! systemctl is-enabled greetd.service >/dev/null 2>&1; }; }; then
+  printf '%s' "$screens" | sed '$a\' > "$tmp/login-screen"
+  sudo install -D -m 0644 "$tmp/login-screen" /var/lib/atmos/login-screen
+fi
+for dm in $screens; do
+  note "$dm is the login screen now: switching it off for greetd"
+  run sudo systemctl disable "$dm.service"
 done
 if systemctl is-enabled greetd.service >/dev/null 2>&1; then note "greetd: on already"
 else run sudo systemctl enable greetd.service; fi
@@ -156,10 +209,13 @@ fi
 # ── 3. NVIDIA ────────────────────────────────────────────────────────────
 NVIDIA=0
 if lspci 2>/dev/null | grep -qi 'vga.*nvidia\|3d.*nvidia' || [ -d /sys/module/nvidia ]; then NVIDIA=1; fi
-if [ "$NVIDIA" = 1 ]; then
+if [ "$NVIDIA" = 1 ] && ! nvidia_driver; then
+  say "3. NVIDIA: a card without NVIDIA's driver, left as it is"
+  note "For NVIDIA's own: sudo pacman -S nvidia-open (GTX 16 and RTX 20 on; older cards: wiki.archlinux.org/title/NVIDIA), then atmos-setup again."
+elif [ "$NVIDIA" = 1 ]; then
   say "3. NVIDIA: Wayland, hardware video, DRM modesetting"
-  missing=()
-  for p in nvidia-utils egl-wayland libva-nvidia-driver; do pacman -Qi "$p" >/dev/null 2>&1 || missing+=("$p"); done
+  # pacman -T: an older driver's own (nvidia-580xx-utils) counts as nvidia-utils.
+  mapfile -t missing < <(pacman -T nvidia-utils egl-wayland libva-nvidia-driver)
   if [ "${#missing[@]}" -eq 0 ]; then note "packages: all installed"
   else run sudo pacman -S --needed --noconfirm "${missing[@]}"; fi
   if [ "$(cat /sys/module/nvidia_drm/parameters/modeset 2>/dev/null || echo ?)" = Y ]; then
@@ -175,15 +231,15 @@ else
 fi
 
 # ── 4. Chromium's sandbox ────────────────────────────────────────────────
-# The sandbox needs unprivileged user namespaces. Where they're off, the
-# AppImage's launcher starts Atmos with --no-sandbox rather than not at all;
+# The sandbox needs unprivileged user namespaces. Where they're off,
+# atmos-run starts Atmos with --no-sandbox rather than not at all;
 # Atmos then opens no web pages, and says why (chromium-sandbox.cjs). The
 # kernel's settings are yours, so this only checks.
 say "4. Chromium's sandbox (unprivileged user namespaces)"
 if unshare -Ur true >/dev/null 2>&1; then
   note "available: Atmos runs sandboxed"
 else
-  warn "Chromium's sandbox can't start here (unshare -Ur true fails), so the AppImage would start Atmos WITHOUT it (--no-sandbox)."
+  warn "Chromium's sandbox can't start here (unshare -Ur true fails), so Atmos would start WITHOUT it (--no-sandbox)."
   warn "A web page that gets past a bug in Chromium could then run programs as you, so Atmos Browser would open no web pages."
   if [ "$(cat /proc/sys/kernel/unprivileged_userns_clone 2>/dev/null)" = 0 ]; then
     note "To turn user namespaces on, now and at every start (kernel.unprivileged_userns_clone is 0, as on linux-hardened):"
@@ -201,6 +257,8 @@ fi
 say "5. The boot splash: Plymouth with Atmos's theme"
 if [ ! -f /usr/share/plymouth/themes/atmos/atmos.plymouth ] || [ ! -f /usr/lib/initcpio/install/plymouth ]; then
   warn "Plymouth or Atmos's theme isn't installed (the atmos-desktop package brings both): no boot splash"
+elif ! command -v mkinitcpio >/dev/null 2>&1; then
+  warn "This computer makes its initramfs without mkinitcpio (dracut, say), which atmos-setup doesn't set up: no boot splash"
 else
   # NVIDIA's driver isn't in the initramfs (nor need it be): the splash
   # starts on the screen the firmware set up (simpledrm), then moves to the
@@ -244,6 +302,8 @@ CONF
   fi
 fi
 
+# Through: an update no longer has this to finish (install.sh SETUP_DUE).
+[ "$DRY" = 1 ] || rm -f "$HOME/.local/state/atmos/setup-due"
 # install.sh and dev-install.sh say what's next themselves.
 [ -n "${ATMOS_FROM_INSTALL:-}" ] && exit 0
 say "Done."
@@ -251,4 +311,4 @@ if [ "$BOOT" = lock ]; then note "Restart the computer: it starts on Atmos's loc
 else note "Restart the computer. At the login screen, sign in: the session is Atmos."; fi
 note "Your keyboard layout is the system's (localectl); Settings → Keyboard & Mouse changes it."
 note "Escape hatch: Ctrl+Alt+F2 is a text console."
-note "To undo: sudo systemctl disable greetd, sudo systemctl enable your old login screen (sddm, gdm…), delete /etc/mkinitcpio.conf.d/atmos-splash.conf and run sudo mkinitcpio -P, and put back each <file>.atmos-backup."
+note "To undo: atmos-remove"

@@ -1,0 +1,49 @@
+✖ the first release and only newer upstream versions need a build (2.280298ms)
+✖ a signed stable core identifies the release without any installer records (0.299547ms)
+✖ Arch input requires a signed versioned x86_64 checksum; aliases cannot override it (0.187996ms)
+✖ stale schedules, failed runs and bot stops alert independently of release changes (379.769804ms)
+✖ a rollback or nonstable index never starts the update service (586.178021ms)
+ℹ tests 22
+ℹ pass 17
+ℹ fail 5
+✖ failing tests:
+✖ the first release and only newer upstream versions need a build (2.280298ms)
+  AssertionError [ERR_ASSERTION]: Upstream replaced a published installer
+✖ a signed stable core identifies the release without any installer records (0.299547ms)
+  Error: Cannot find module '../atmos-files-standalone/release/upstream.cjs'
+✖ Arch input requires a signed versioned x86_64 checksum; aliases cannot override it (0.187996ms)
+  Error: Cannot find module '../atmos-files-standalone/release/upstream.cjs'
+✖ stale schedules, failed runs and bot stops alert independently of release changes (379.769804ms)
+  AssertionError [ERR_ASSERTION]: The "string" argument must be of type string. Received type undefined (undefined)
+✖ a rollback or nonstable index never starts the update service (586.178021ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be loosely deep-equal:
+✖ untrusted fork versions cannot poison the baseline or trigger a service (621.700289ms)
+ℹ tests 1
+ℹ pass 0
+ℹ fail 1
+✖ failing tests:
+✖ untrusted fork versions cannot poison the baseline or trigger a service (621.700289ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be loosely deep-equal:
+✖ published Arch bytes are checked even on a no-op and a new format cannot cause a rebuild (1.855576ms)
+✖ untrusted fork versions cannot poison the baseline or trigger a service (1435.770233ms)
+✖ stale schedules, failed runs and bot stops alert independently of release changes (2002.898886ms)
+✖ a rollback or nonstable index never starts the update service (1218.991805ms)
+ℹ tests 4
+ℹ pass 0
+ℹ fail 4
+✖ failing tests:
+✖ published Arch bytes are checked even on a no-op and a new format cannot cause a rebuild (1.855576ms)
+  TypeError [Error]: publicationInput is not a function
+✖ untrusted fork versions cannot poison the baseline or trigger a service (1435.770233ms)
+  AssertionError [ERR_ASSERTION]: independent timer already installed the release
+✖ stale schedules, failed runs and bot stops alert independently of release changes (2002.898886ms)
+  AssertionError [ERR_ASSERTION]: The "string" argument must be of type string. Received type undefined (undefined)
+✖ a rollback or nonstable index never starts the update service (1218.991805ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be loosely deep-equal:
+✖ install.sh renders and removes units in a temporary home without touching real systemd (9.108721ms)
+ℹ tests 1
+ℹ pass 0
+ℹ fail 1
+✖ failing tests:
+✖ install.sh renders and removes units in a temporary home without touching real systemd (9.108721ms)
+  AssertionError [ERR_ASSERTION]: installed [temporary path]

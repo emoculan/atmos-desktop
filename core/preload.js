@@ -122,6 +122,8 @@ contextBridge.exposeInMainWorld('atmosCore', {
   atmosShortcut: (id, code = null) => ipcRenderer.send('shell:shortcut', String(id), code === null ? null : String(code)),
   // rev/restack: every Atmos window put right (main.js shell:restack). Resolves what was done, in words.
   restackWindows: () => ipcRenderer.invoke('shell:restack'),
+  // The launcher's `order` (main.js shell:order-windows): { ok, text }.
+  orderWindows: undo => ipcRenderer.invoke('shell:order-windows', undo === true),
   // rev/intro: a preview of the shutdown animation (js/shell/intro.js), which comes back.
   playIntro: () => ipcRenderer.invoke('shell:intro'),
   // Its own child windows (surface-window.js; the sidebar's, Settings'): the
@@ -165,6 +167,8 @@ contextBridge.exposeInMainWorld('atmosCore', {
       ipcRenderer.on('panel-window:chrome', listener);
       return () => ipcRenderer.removeListener('panel-window:chrome', listener);
     },
+    // Minimised (true), or back.
+    onAway: callback => { ipcRenderer.on('panel-window:away', (_event, away) => callback(away === true)); },
     onNewTab: callback => {
       const listener = () => callback();
       ipcRenderer.on('panel-window:new-tab', listener);
@@ -180,7 +184,6 @@ contextBridge.exposeInMainWorld('atmosCore', {
   openAgain: () => ipcRenderer.invoke('session:open-again'),
   // An update waiting for a log-out: the rules Hyprland runs aren't this Atmos's (hyprland-lua-check.cjs). Why, or null.
   updatePending: () => ipcRenderer.invoke('session:update-pending'),
-  installPackage: () => ipcRenderer.invoke('session:install-package'),
   // The command bar's window (js/shell/bar.js): away once a flash has been shown.
   commandBarWindow: {
     hide: () => ipcRenderer.invoke('bar:hide'),
@@ -248,7 +251,7 @@ contextBridge.exposeInMainWorld('atmosCore', {
     remove: id => ipcRenderer.invoke('clipboard:remove', String(id)),
     clear: () => ipcRenderer.invoke('clipboard:clear'),
     setOn: on => ipcRenderer.invoke('clipboard:set-on', on === true),
-    setLimits: ({ keep, forget } = {}) => ipcRenderer.invoke('clipboard:set-limits', { keep: keep === undefined ? undefined : Number(keep), forget: forget === undefined ? undefined : String(forget) }),
+    setForget: forget => ipcRenderer.invoke('clipboard:set-forget', String(forget)),
     state: () => ipcRenderer.invoke('clipboard:state'),
   },
   // The apps with windows of their own (panel-window-host.cjs; step 6), from
@@ -274,7 +277,7 @@ contextBridge.exposeInMainWorld('atmosCore', {
     pick: index => ipcRenderer.invoke('switcher:pick', Number(index)),
     cancel: () => ipcRenderer.invoke('switcher:cancel'),
     step: back => ipcRenderer.invoke('switcher:step', back === true),
-    // A tile middle-clicked: that window (or panel) closed, as the taskbar's middle click does.
+    // A tile middle-clicked: that window (or panel) closed.
     close: index => ipcRenderer.invoke('switcher:close', Number(index)),
     // Alt+` in Atmos's window, with the shell's windows: Alt+Tab's switcher held (back: Shift), and let go (Alt up).
     hold: back => ipcRenderer.invoke('switcher:hold', back === true),
@@ -293,6 +296,8 @@ contextBridge.exposeInMainWorld('atmosCore', {
     // A shell window as it starts: what the desktop last said.
     state: () => ipcRenderer.invoke('shell:state'),
   },
+  /** Whether this page plays sound, as it changes: its frames aren't put to sleep then. */
+  onSound: fn => { ipcRenderer.on('page:sound', (_event, on) => fn(on === true)); },
   // The shell's taskbar window: the pointer at its edge (auto-hide), a popover's height; your order of
   // the apps (taskbar-apps.cjs: by their keys, 'panel:<id>' or 'class:<class>').
   taskbar: {
@@ -303,6 +308,7 @@ contextBridge.exposeInMainWorld('atmosCore', {
     // The slots by its right end (taskbar-slots.cjs): the ones drawn, in order (changes: shellLink's 'slots'); their
     // order and places after a drag; all there are, and one turned on or off (Settings); what an extension's shows.
     slots: () => ipcRenderer.invoke('taskbar:slots'),
+    dismissNotice: () => ipcRenderer.invoke('taskbar:dismiss-notice'),
     clickSlot: key => ipcRenderer.invoke('taskbar:slot-click', String(key)),
     onSlotClick: fn => { ipcRenderer.on('taskbar:slot-clicked', (_event, key) => fn(key)); },
     arrangeSlots: (keys, places) => ipcRenderer.invoke('taskbar:arrange-slots', Array.isArray(keys) ? keys.map(String) : [],
@@ -498,16 +504,19 @@ contextBridge.exposeInMainWorld('atmosCore', {
       cancelList: request => call('files:list-cancel', Number(request)),
       infos: (dir, names) => call('files:infos', dir, names),
       open: where => call('files:open', where),
-      openTerminal: where => call('files:open-terminal', where),
+      viewerFirst: where => call('files:viewer-first', where),
+      // A new Terminal tab in a folder (its menu, or / typed as the path).
+      terminal: where => call('files:terminal', where),
       media: where => call('files:media', where),
       mediaKeep: tokens => call('files:media-keep', Array.isArray(tokens) ? tokens.map(String) : []),
       mediaRelease: except => call('files:media-release', Array.isArray(except) ? except.map(String) : []),
       fullscreen: on => call('files:fullscreen', on === true),
       thumbs: (tab, where, names) => call('files:thumbs', String(tab), where, Array.isArray(names) ? names : []),
       releaseThumbs: tab => call('files:thumbs-release', String(tab)),
-      folderInfo: where => call('files:folder-info', where),
+      folderInfo: (where, id, priority) => call('files:folder-info', where, id, priority),
+      controlFolderInfo: (id, priority) => call('files:folder-info-control', id, priority),
       audioInfo: where => call('files:audio-info', where),
-      audioCover: where => call('files:audio-cover', where),
+      audioCover: (where, played = false) => call('files:audio-cover', where, played),
       audioShape: where => call('files:audio-shape', where),
       readText: where => call('files:read-text', where),
       history: where => call('files:history', where),
@@ -527,7 +536,7 @@ contextBridge.exposeInMainWorld('atmosCore', {
       // An app's details ({ id, name, generic, file, exec, steam }).
       appInfo: id => call('files:app-info', String(id)),
       // The tools (files-tools.cjs): convert with a preset, zip, extract; their progress; stopping the one running.
-      convert: (paths, id) => call('files:convert', Array.isArray(paths) ? paths : [], String(id)),
+      convert: (paths, id, size = null) => call('files:convert', Array.isArray(paths) ? paths : [], String(id), size === null ? null : String(size)),
       compress: paths => call('files:compress', Array.isArray(paths) ? paths : []),
       extract: where => call('files:extract', where),
       cancelTool: () => call('files:tool-cancel'),
@@ -583,20 +592,10 @@ contextBridge.exposeInMainWorld('atmosCore', {
         folder: chosen?.folder ?? null, name: typeof chosen?.name === 'string' ? chosen.name : null,
         filter: Number.isInteger(chosen?.filter) ? chosen.filter : null,
       }),
-      // Settings' switch (the desktop window).
-      enabled: () => ipcRenderer.invoke('files:enabled'),
-      setEnabled: on => ipcRenderer.invoke('files:set-enabled', on === true),
-      // "Open folders from other apps" (files-handler.cjs): { on, available, isDefault, previous, error? }.
-      handler: () => ipcRenderer.invoke('files:handler'),
-      setHandler: on => ipcRenderer.invoke('files:set-handler', on === true),
-      // The file chooser: Atmos Files for every app's Open and Save dialogs (files-chooser.cjs).
-      chooser: () => ipcRenderer.invoke('files:chooser'),
-      setChooser: on => ipcRenderer.invoke('files:set-chooser', on === true),
-      // "Index my files" (files-index.cjs): the switch and its options (Files' ⋯ menu), its status and its progress.
+      // "Index my files" (files-index.cjs): the switch and its options (on the drive's page), its status and its progress.
       setIndex: change => call('files:set-index', {
         ...(typeof change?.on === 'boolean' ? { on: change.on } : {}),
         ...(typeof change?.includeRepos === 'boolean' ? { includeRepos: change.includeRepos } : {}),
-        ...(typeof change?.fts === 'boolean' ? { fts: change.fts } : {}),
         ...(typeof change?.hidden === 'boolean' ? { hidden: change.hidden } : {}),
       }),
       indexStatus: () => call('files:index-status'),
@@ -609,6 +608,7 @@ contextBridge.exposeInMainWorld('atmosCore', {
       // A listing's end, after its last chunk (files:list's reply may come before them).
       onListed: on('files:listed', request => [Number(request)]),
       onChanged: on('files:changed', (tab, change) => [String(tab), change || {}]),
+      onFolderProgress: on('files:folder-progress', (id, bytes) => [id, bytes]),
       onProgress: on('files:progress', (plan, progress) => [String(plan), progress || {}]),
       onPending: on('files:pending', () => []),
       onSearchBatch: on('files:search-batch', (tab, id, items, progress) => [String(tab), String(id), Array.isArray(items) ? items : [], progress || {}]),
@@ -671,6 +671,14 @@ contextBridge.exposeInMainWorld('atmosCore', {
     stamp && typeof stamp === 'object' ? { caller: String(stamp.caller), frame: String(stamp.frame) } : String(stamp), ...args),
   frameClosed: frame => ipcRenderer.send('extensions:frame-closed', String(frame)),
   showExtensionNotification: (kind, id, options) => ipcRenderer.invoke('extensions:notify', kind, id, options),
+  // Settings → Desktop: whether extensions' notifications show (on by default).
+  notifications: {
+    state: () => ipcRenderer.invoke('notifications:state'),
+    setEnabled: on => ipcRenderer.invoke('notifications:set-enabled', on === true),
+    setSound: on => ipcRenderer.invoke('notifications:set-sound', on === true),
+    tryOne: () => ipcRenderer.invoke('notifications:try'),
+  },
+  notificationListening: (kind, id, listening) => ipcRenderer.send('extensions:notification-listening', kind, id, listening === true),
   openExtensionLink: (kind, id, url, info) => ipcRenderer.invoke('extensions:open-link', kind, id, url, info),
   // atmos.files.save (SDK 1.10): Atmos's save dialog for a frame, then its bytes for the file chosen.
   saveExtensionFile: (kind, id, options, info) => ipcRenderer.invoke('extensions:save-file', kind, id, options, info),
@@ -697,7 +705,7 @@ contextBridge.exposeInMainWorld('atmosCore', {
   },
   // Sandboxed extensions whose approval was just removed, stopping now: ["kind:id"].
   onExtensionsStopped: callback => {
-    const listener = (_event, refs, info) => callback(refs, { reason: info?.reason === 'removed' ? 'removed' : 'approval' });
+    const listener = (_event, refs, info) => callback(refs, { reason: ['removed', 'forgot'].includes(info?.reason) ? info.reason : 'approval' });
     ipcRenderer.on('extensions:stopped', listener);
     return () => ipcRenderer.removeListener('extensions:stopped', listener);
   },
@@ -706,8 +714,13 @@ contextBridge.exposeInMainWorld('atmosCore', {
     ipcRenderer.on('extensions:notification-click', listener);
     return () => ipcRenderer.removeListener('extensions:notification-click', listener);
   },
-  // Atmos Browser: Core's web layer in this page and the main process
-  // (web-layer.js, web-host.cjs). Pages are addressed by their contents' id.
+  onExtensionNotificationFocusPanel: callback => {
+    const listener = (_event, kind, id) => callback(kind, id);
+    ipcRenderer.on('extensions:notification-focus-panel', listener);
+    return () => ipcRenderer.removeListener('extensions:notification-focus-panel', listener);
+  },
+  // Web pages: the engine an extension brings (web-seat.cjs), its side in
+  // this page and its side in the main process. Pages are addressed by their contents' id.
   web: {
     command:           (id, name, ...args) => ipcRenderer.invoke('web:do', id, name, ...args),
     downloads:         ()                  => ipcRenderer.invoke('web:downloads'),
@@ -752,15 +765,11 @@ contextBridge.exposeInMainWorld('atmosCore', {
     // answers each file's outcome ({ results, missing }).
     addFromFile:   ()                      => ipcRenderer.invoke('extensions:add-file'),
     developFolder: ()                      => ipcRenderer.invoke('extensions:develop-folder'),
+    forgetDevFolder: folder                => ipcRenderer.invoke('extensions:forget-develop-folder', String(folder)),
     takeDataCleanup: ()                    => ipcRenderer.invoke('extensions:take-data-cleanup'),
     frameFailed:   (kind, id, reason)      => ipcRenderer.invoke('extensions:frame-failed', kind, id, reason),
     upgradeDownloaded: ()                  => ipcRenderer.invoke('extensions:upgrade-is-downloaded'),
-    openAtmosDownload: ()                  => ipcRenderer.invoke('extensions:open-atmos-download'),
-    // Atmos updating itself: download (automatic updates off), install now
-    // (Atmos quits and starts again), and the setting.
-    downloadAtmosUpdate: ()                => ipcRenderer.invoke('extensions:atmos-update-download'),
-    installAtmosUpdate: ()                 => ipcRenderer.invoke('extensions:atmos-update-install'),
-    setAtmosAutoUpdate: on                 => ipcRenderer.invoke('extensions:atmos-update-auto', on === true),
+    updateAtmos: ()                        => ipcRenderer.invoke('extensions:update-atmos'),
     // Atmos asks for Settings → Extensions (a reminder about an update was clicked).
     onShowManager: callback => {
       const listener = () => callback();

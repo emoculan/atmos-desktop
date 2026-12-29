@@ -1,0 +1,41 @@
+[work]/base.pkg.tar.zst: Tamam
+[work]/runtime: Tamam
+Parallel mksquashfs: Using 2 processors
+Creating 4.0 filesystem on [work]/files.squashfs, block size 131072.
+
+Exportable Squashfs 4.0 filesystem, gzip compressed, data block size 131072
+	compressed data, compressed metadata, compressed fragments,
+	no xattrs, compressed ids
+	duplicates are removed
+Filesystem size 124016.00 Kbytes (121.11 Mbytes)
+	41.61% of uncompressed filesystem size (298020.65 Kbytes)
+Inode table size 12933 bytes (12.63 Kbytes)
+	40.92% of uncompressed inode table size (31608 bytes)
+Directory table size 7578 bytes (7.40 Kbytes)
+	47.50% of uncompressed directory table size (15953 bytes)
+Number of duplicate files found 3
+Number of inodes 699
+Number of files 624
+Number of fragments 67
+Number of symbolic links 3
+Number of device nodes 0
+Number of fifo nodes 0
+Number of socket nodes 0
+Number of directories 72
+Number of hard-links 0
+Number of ids (unique uids + gids) 1
+Number of uids 1
+	root (0)
+Number of gids 1
+	root (0)
+ef723245551c25d6f3c88ce807c151ec0650975fb86b16fa6cc548a03c30a38a  [out]/Atmos-Files-2.0.27-linux-x64.AppImage
+PASS independent production trust rejects a test signature
+PASS idle 4 active of four original processes
+PASS moderate I/O pressure 2 active of four original processes
+PASS critical I/O pressure 1 active of four original processes
+PASS transfer overrides idle 1 active of four original processes
+PASS recovery 4 active of four original processes
+PASS original helpers completed with exact totals
+PASS signed same-base migration preserves the packaged launcher
+PASS repeat check and damaged download leave the active package intact
+PASS rollback restores the original runtime

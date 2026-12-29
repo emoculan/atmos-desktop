@@ -1,6 +1,6 @@
 /**
- * The song Files plays (21 Dec 2026: "so it can play regardless of what
- * you're looking at too, even if you're in another tab"): one at a time,
+ * The song Files plays:
+ * one at a time,
  * the window's, not a tab's or the preview's. Its row in the list is its
  * player (view.js setSong); away from it, the status line has it. No queue:
  * at its end it stops.
@@ -16,6 +16,7 @@
  * onChange(false) is only the time moving on.
  */
 import { samePath } from './model.js';
+import { sayPlaying } from './now-playing.js';
 
 const KEEP_MS = 60 * 1000; // its token renewed (a long one paused never runs out)
 
@@ -33,6 +34,7 @@ export function createSong({ api, onChange }) {
     turn += 1;
     if (!song) return;
     song = null;
+    sayPlaying('song', null);
     clearInterval(keep);
     audio.pause();
     audio.removeAttribute('src');
@@ -57,6 +59,9 @@ export function createSong({ api, onChange }) {
     keep = setInterval(() => { api.mediaKeep([token]).catch(() => {}); }, KEEP_MS);
     audio.src = media.url;
     if (from) audio.currentTime = from;
+    sayPlaying('song', name);
+    const tags = api.audioInfo(path).catch(() => null), cover = api.audioCover(path, true).catch(() => null);
+    void tags.then(read => { if (mine === turn && song) sayPlaying('song', name, read); return cover.then(bytes => { if (bytes && mine === turn && song) sayPlaying('song', name, read, bytes); }); });
     onChange(true);
     try { await audio.play(); return true; } catch {
       if (mine !== turn) return true;

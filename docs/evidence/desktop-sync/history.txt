@@ -1,0 +1,15 @@
+✔ a file's commits, newest first, through a rename; its text at each and before it (36.43391ms)
+✔ nothing where there's no history: no repository, never committed, no git (14.260906ms)
+✔ a repository's own settings never get a program run (32.321683ms)
+✔ parseLog: binary commits left out, control letters out of a subject (0.337698ms)
+✔ mergeOf: the old lines over the new ones, each with its own number (1.250663ms)
+✔ mergeOf agrees with git on this file's own history (70.497458ms)
+✔ the timeline's words and blocks (5.68012ms)
+ℹ tests 7
+ℹ suites 0
+ℹ pass 7
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 232.088135

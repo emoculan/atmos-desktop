@@ -70,6 +70,10 @@ driver changes.
   (`CInputManager` `edgeOf`); once per screen frame, to the pointer's newest place, and its last one when let go
   (`CDragStateController::frame`, a timer before); and an app still drawing an older size keeps its picture against
   the edges that stay put (`pictureOffset`), so nothing shakes as the left or top edge is dragged.
+- **Neighbours resized together** (26 Dec 2026; `src/atmos/drag.cpp` `seamAt`): the gap between windows side by side,
+  no wider than the window grid's, pulled from its middle moves every window on that line, in one frame
+  (`CDragStateController::along`), none past the least its app takes. Within 8 points of an edge it's that window's
+  alone; snapped, with no gap, it's always both's, and they stay snapped (`atmosSnap.stretched`).
 - **The snap preview** is drawn by the compositor just under the window dragged (`src/atmos/pane.cpp`, asked by
   `renderWorkspaceWindows` before each window; `hl.atmos.preview`), a window of Atmos's own before.
 - What the bars read of Hyprland's private state goes through accessors added for them, each marked `Atmos:`:
@@ -136,6 +140,8 @@ From Hyprland's main on 21 Dec 2026, read up to `9c78b84e` (20 Dec), not in a re
 
 - Drag and drop: the action is one both apps support, and the source is told it (`0767f634`; before, a drop that
   landed was reported to the source as none); X11 drags between monitors (`1d173d17`).
+  Changed here on 29 Dec: the drop is sent before the source is told of it (`dropDrag`). The other way round, Chromium
+  ignored a drop from its own program, and a page a picture was dragged on took no more clicks.
 - Session lock: a second lock while one is starting is refused, not ignored (`8c54d526`); a lock or input-method
   surface that's gone lets go of the focus (`e1b63b3e`).
 - XWayland: its abstract socket name is held, so no other program can take it (`f51bba8c`).

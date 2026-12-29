@@ -17,9 +17,7 @@
  *
  * An extension's settings page has a window for it alone (`info.settings`:
  * Music's, Location's), opened from its card on Settings → Extensions, that
- * page all there is. Nothing of them is drawn on a panel's own window (3 Nov:
- * "The settings menu icon and the settings menu itself that atmos adds onto
- * windows is awful").
+ * page all there is. Nothing of them is drawn on a panel's own window.
  */
 import { followLook } from '../shell/look.js';
 import { forwardAtmosKeys } from '../core/window-keys.js';
@@ -143,12 +141,12 @@ if (info?.settings) {
   const files = await import('../../system/files/files-panel.js');
   files.mountFiles(body, { pick: info.id === 'files-pick', titleBar });
 } else if (info) {
-  const [{ mountPanelWindow }, { listInstalledPlugins, listInstalledServices }] = await Promise.all([
+  const [{ mountPanelWindow, readyWeb }, { listInstalledPlugins, listInstalledServices }] = await Promise.all([
     import('../core/extension-frame-host.js'), import('../core/extension-list.js'),
   ]);
   // An app's window (step 6: Atmos Browser's, Matrix Chat's): its engine
   // (boot frame) here too, and its web pages, under the panel's frame, in a
-  // section of its own (web-layer.js, as in the desktop window's panel
+  // section of its own (its engine's, as in the desktop window's panel
   // host).
   let container = body;
   // Its panel is the window's title bar (Atmos Browser's: its tabs in that
@@ -182,6 +180,8 @@ if (info?.settings) {
     body.append(container);
   }
   // The main process lists this panel's extension alone, and the libraries.
-  mountPanelWindow({ plugins: await listInstalledPlugins(), services: await listInstalledServices(), panel: info.id, container, globalKeys: info.bootKeys, boot: info.app === true, windowControls, onDragRegions, closeWindow: () => { void api?.control('close'); } });
+  const plugins = await listInstalledPlugins();
+  await readyWeb(plugins);
+  mountPanelWindow({ plugins, services: await listInstalledServices(), panel: info.id, container, globalKeys: info.bootKeys, boot: info.app === true, windowControls, onDragRegions, closeWindow: () => { void api?.control('close'); } });
 }
 window.__atmosPanelReady = true;

@@ -1,7 +1,9 @@
 # Atmos Upstream Watch
 
+[İmzalı fork kanalı](ATMOS_FILES_RELEASE.md) seçiliyse sürüm kontrolü fork paketini izler. Upstream commit takibi ve `desktop` aynası aynı şekilde çalışır. GitHub Actions, `atmos-files` dalını cihazdan bağımsız eşitler.
+
 `linux/atmos-files-standalone/upstream-watch/` — Atmos Files fork'unu upstream
-`desktop` dalı, `desktop-latest` sürümü ve `emoculan/atmos-desktop` PR'ları
+`desktop` dalı, seçili sürüm kanalı ve `emoculan/atmos-desktop` PR'ları
 için hafif bir systemd user timer'ıyla izler. Ana çalışma ağacından bağımsız
 çalışır: kendi bare git önbelleğini kullanır, checkout oluşturmaz veya
 değiştirmez.
@@ -10,17 +12,30 @@ değiştirmez.
 
 | Kaynak | Kontrol | Bildirim / eylem |
 |---|---|---|
-| `samsaraserenade/atmos-desktop` `desktop` | `git ls-remote` yerine özel bare önbellekte `git fetch` | Yeni commit(ler) özeti; `origin/desktop` güvenliyse fast-forward sync |
+| `samsaraserenade/atmos-desktop` `desktop` | Özel bare önbellekte `git fetch` | Commitleri sessizce kaydeder; güvenliyse `origin/desktop` dalını ilerletir |
 | `origin` = `emoculan/atmos-desktop` `desktop` | Depo kimliği + `merge-base --is-ancestor` | Yalnız doğru depo ve fast-forward ise push; değilse dokunmaz ve bir kez bildirir |
-| `desktop-latest/index.json` `core.version` | `curl` + JSON | Baseline sonrası yeni sürümde `atmos-files-update.service` başlatır |
+| Seçili kanalın `index.json` dosyasındaki `core.version` | Kanalın imzası, kararlı sürüm ve fork paket kimliği | İlk kontrolden sonra daha yeni, henüz kurulmamış sürümde `atmos-files-update.service` başlatır |
+| Fork kanalında `atmos-files.yml` | GitHub Actions çalışma geçmişi ve botun açık durdurma kaydı | Gecikme, başarısız çalışma ve duraklamayı masaüstünde bildirir |
 | `origin/atmos-files` ↔ upstream `desktop` (yoksa `origin/feat/atmos-files`) | `git merge-tree --write-tree --name-only` (bare önbellekte) | Çatışma dosyalarını bildirir; kendi kendine merge etmez |
-| `emoculan/atmos-desktop` PR'ları | GitHub API (`gh api`) | Yeni PR, yorum, satır yorumu, review, durum/merge ve CI değişiklikleri |
+| `emoculan/atmos-desktop` PR'ları | GitHub API (`gh api`) | PR ve CI olaylarını sessizce kaydeder |
 
 İlk çalışma bir **baseline**'dır: mevcut commit, sürüm ve PR/yorum/review
 kimlikleri kaydedilir; güncelleme servisi tetiklenmez. Yeni sürüm ancak
-baseline'daki sürümden farklıysa `systemctl --user --no-block start
+son görülen kararlı sürümden büyükse `systemctl --user --no-block start
 atmos-files-update.service` ile başlatılır. Tetikleme başarısız olursa sonraki
 turda yeniden denenir; aynı hata kısa süre içinde tekrar bildirilmez.
+
+Fork kanalında izleyici her turda son zamanlanmış çalışmayı ve son tamamlanan
+çalışmayı kontrol eder. **İki saat** boyunca zamanlanmış çalışma başlamazsa
+veya zamanlanmış çalışmalardan hiçbiri tamamlanmazsa uyarı verir. Eşik saniye cinsinden
+`ATMOS_WATCH_WORKFLOW_MAX_AGE_SEC` ile ayarlanabilir. Elle çalıştırma
+zamanlayıcının gecikmesini gizlemez. Başarısız sonuç ve botun açık durdurma
+kaydı için süre beklenmez. Uyarıda ilgili GitHub bağlantısı bulunur.
+Botun durdurma kaydı kapatıldığında, kayıtta bağlantısı verilen ve kapanıştan
+önce tamamlanmış başarısız çalışma tekrar bildirilmez. Aynı çalışmanın yeni
+denemesi, başka bir hata ve zamanlayıcının gecikmesi ayrıca değerlendirilir.
+Bilgisayar kapalıyken kontrol yapılamaz; izleyici açılıştan sonraki turda
+güncel durumu kontrol eder. Bu kontrol GitHub'da iş başlatmaz.
 
 ## Çalışma biçimi
 
@@ -33,7 +48,7 @@ turda yeniden denenir; aynı hata kısa süre içinde tekrar bildirilmez.
   `refs/heads/atmos-files` aranır (`git ls-remote --exit-code`); varsa
   `origin/atmos-files` öncelikli olarak kullanılır. Yoksa `origin/feat/atmos-files`
   fallback'i kullanılır. Yeni uzak dal sonradan oluştuğunda izleyici bir
-  sonraki turda otomatik olarak yeni dala geçer ve bunu bir kez bildirir; eski
+  sonraki turda otomatik olarak yeni dala geçer ve bunu özete kaydeder; eski
   dal silinmez/değiştirilmez. Özet, seçilen dalı `(öncelikli)` veya
   `(fallback; origin/atmos-files henüz yok)` etiketiyle ve tercih sırasını
   gösterir. `ATMOS_WATCH_DEV_BRANCHES` ile virgülle sıralı özel aday listesi
@@ -53,15 +68,14 @@ turda yeniden denenir; aynı hata kısa süre içinde tekrar bildirilmez.
   değişimi aynı turda yakalanır. `gh api --paginate --slurp` yanıtındaki
   `[{total_count, check_runs:[...]}]` sayfaları düzleştirilerek tüm check-run
   sayfaları hesaba katılır. Yeni yorum/review kimlikleri, PR durumu, taslak,
-  merge, hedef dal, yeni commit ve CI durumu ayrı olaylardır. Aynı olay ikinci
-  kez bildirilmez.
+  merge, hedef dal, yeni commit ve CI durumu özete ayrı olaylar olarak yazılır.
 - **Hata, kilit ve tekrar engelleme:** Kilit dizini eşzamanlı turları engeller.
   Geçerli pid'i canlı olan kilit, süre ne olursa olsun kırılmaz. Pid dosyası
   henüz yazılmamış (mkdir → pid yazma aralığı) taze kilitler bekleme olarak
   kabul edilir ve atlanır; yalnız ölü pid veya 60 saniyeden eski eksik/geçersiz
   pid'li kilit, kısa süreli bir kurtarma mutex'i altında temizlenir. Hata
   bildirimleri aynı hata için 6 saat (yapılandırılabilir) susturulur. Hata
-  düzelince sayaç sıfırlanır. Bildirimler tek özette toplanır.
+  düzelince sayaç sıfırlanır.
 - **Kalıcı özet:** `summary.md` her turda atomik yazılır; upstream commit,
   origin sync doğrulaması, sürüm/tetikleyici durumu, çatışma sonucu, PR
   tablosu ve son olaylar okunabilir biçimde kalır.
@@ -71,6 +85,7 @@ turda yeniden denenir; aynı hata kısa süre içinde tekrar bildirilmez.
 | Yol | Kaynak |
 |---|---|
 | `~/.local/bin/atmos-upstream-watch` | `linux/atmos-files-standalone/upstream-watch/atmos-upstream-watch` |
+| `~/.local/lib/atmos-upstream-watch/` | Upstream imzası için `verify-release.cjs` ve `trusted-keys.json`; fork kanalı kurulu güncelleyicinin doğrulayıcısını ve `fork-keys.json` dosyasını kullanır |
 | `~/.config/systemd/user/atmos-upstream-watch.service` | `templates/atmos-upstream-watch.service.in` |
 | `~/.config/systemd/user/atmos-upstream-watch.timer` | `templates/atmos-upstream-watch.timer` |
 | `~/.local/share/atmos-upstream-watch/summary.md` | kalıcı okunabilir özet |
@@ -84,12 +99,16 @@ gecikme) çalışır; `Persistent=true` kaçırılan turu telafi eder.
 
 ## Bildirim sıklığı, komut ve fast-forward
 
-- **Bildirim sıklığı:** Timer her 15 dakikada bir çalışır, ancak masaüstü
-  bildirimi yalnız yeni bir olay/çatışma/hata olduğunda gider. Baseline ve
-  değişiklik olmayan turlar sessizdir. Bir turdaki olaylar tek özet
-  bildiriminde toplanır; aynı hata 6 saat boyunca tekrar bildirilmez
-  (`ATMOS_WATCH_ERROR_COOLDOWN_SEC`), aynı çatışma dosya kümesi ve aynı PR
-  olayı tekrar bildirilmez. `atmos-files-update.service` sürüm başına yalnız
+- **Güncelleme bildirimi:** Fork kanalında izleyici yayımlanan son paketin
+  `releases/latest/download/index.json` dosyasını kontrol eder. Files commitleri,
+  başarılı senkronizasyon, PR/CI olayları, sürüm tespiti ve servisin başlatılması
+  sessizdir. `atmos-files update --notify` yeni imzalı paketi doğrulayıp
+  etkinleştirdikten sonra bir kez bildirir. Files içeriği aynı kalsa da yeni
+  sürüm bildirilir. Aynı sürümün tekrar kontrolü ve zorla kurulumu sessizdir.
+- **Uyarılar:** İzleyici engellenen senkronizasyonu, çatışma dosyalarının
+  değişmesini, çatışmanın çözülmesini ve hataları bildirir. Aynı hata 6 saat
+  boyunca tekrar bildirilmez (`ATMOS_WATCH_ERROR_COOLDOWN_SEC`).
+  `atmos-files-update.service` izleyici tarafından sürüm başına yalnız
   bir kez başlatılır; başarısız başlatma sonraki turda yeniden denenir.
   Sıklığı değiştirmek için timer'ın `OnCalendar` satırını düzenleyip
   `systemctl --user daemon-reload` çalıştırın.

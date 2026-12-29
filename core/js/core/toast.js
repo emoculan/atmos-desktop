@@ -82,7 +82,10 @@ export function showToast({ title, detail = '', image = null, open = null, actio
   element.addEventListener('click', event => {
     const button = event.target.closest('button');
     // The text clicked: all of it, unfolded (it's cut short to one line until then; hovering shows it too).
-    if (!button) { if (!stays && event.target.closest('.atmos-toast-text')) element.classList.toggle('is-expanded'); return; }
+    if (!button) {
+      if (!stays && event.target.closest('.atmos-toast-text')) element.classList.toggle('is-expanded');
+      return;
+    }
     if (button.classList.contains('atmos-toast-close')) { dismiss(toast); return; }
     if (button.classList.contains('atmos-toast-open')) { dismiss(toast); open(); return; }
     const action = actions[Number(button.dataset.action)];

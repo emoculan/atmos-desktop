@@ -4,14 +4,14 @@
  * Pure, for main.js.
  *
  * Without the sandbox every renderer runs as you, so a bug in a web page's
- * renderer is code execution as you. The AppImage's launcher
- * (electron-builder's AppRun) starts Atmos with --no-sandbox whenever
+ * renderer is code execution as you. The session
+ * (linux/programs/atmos-run) starts Atmos with --no-sandbox whenever
  * `unshare -Ur true` fails (unprivileged user namespaces off: linux-hardened,
  * Ubuntu's AppArmor), and says nothing. Atmos still starts then (on Linux
  * it's the whole desktop: not starting would leave a black screen at login),
- * but opens no web pages (web-host.cjs `refuseWeb`), and says why: at the
+ * but opens no web pages (its engine's `refuseWeb`), and says why: at the
  * top of Settings, under the version, once in the log, and where a page
- * would show (web-layer.js). Extensions with full access keep working; sandboxed
+ * would show. Extensions with full access keep working; sandboxed
  * extensions don't load (communityRefusal): their frames are someone else's
  * code with the network and wasm, as a web page's, so a renderer bug in one
  * would be code execution as you too.
@@ -67,7 +67,7 @@ function webRefusal(state, platform = process.platform) {
   const title = 'Atmos can’t safely open web pages here: Chromium’s sandbox isn’t running';
   const started = state.why === 'ELECTRON_DISABLE_SANDBOX' ? 'with ELECTRON_DISABLE_SANDBOX set' : `with ${state.why}`;
   const fix = platform === 'linux'
-    ? 'On Linux the sandbox needs unprivileged user namespaces, and without them the AppImage starts Atmos with --no-sandbox. Run atmos-setup in a terminal: it checks them and says how to turn them on. Then log out and back in.'
+    ? 'On Linux the sandbox needs unprivileged user namespaces, and without them Atmos starts with --no-sandbox. Run atmos-setup in a terminal: it checks them and says how to turn them on. Then log out and back in.'
     : `Start Atmos without ${state.why === 'ELECTRON_DISABLE_SANDBOX' ? 'ELECTRON_DISABLE_SANDBOX' : state.why}.`;
   const detail = `Atmos was started ${started}, so a bug in a web page could run programs as you. Until the sandbox runs, Atmos Browser opens no pages, links go to your system’s browser, and sandboxed extensions don’t load. ${fix}`;
   const log = `[main] Chromium's sandbox is off (${state.why}): Atmos Browser opens no web pages, links go to the system's browser, and sandboxed extensions don't load. ${platform === 'linux' ? 'It needs unprivileged user namespaces: run atmos-setup to check them.' : fix}`;

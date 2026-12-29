@@ -32,7 +32,7 @@
  * The SDK itself is MIT-licensed (LICENSE beside this file).
  */
 
-export const SDK_VERSION = '1.28.0';
+export const SDK_VERSION = '1.29.0';
 
 let port = null;
 let nextId = 1;
@@ -468,6 +468,22 @@ export const surface = {
    * does (your last tab closed, say). Refused where the panel has none.
    */
   closeWindow: () => ask('surface.closeWindow'),
+  /**
+   * SDK 1.29: hidden for 3 idle minutes, a panel is closed to save memory
+   * and starts again when it's shown, its atmos.state kept. This tells Atmos
+   * the frame must stay awake while something is in progress (unsaved input
+   * in a field, a long task; one playing sound does anyway): setBusy(reason,
+   * true) when it starts and setBusy(reason, false) when it ends. Reason is
+   * lowercase letters, digits or hyphens. The frame is never put to sleep
+   * while any reason is set.
+   */
+  setBusy(reason, busy = true) {
+    if (typeof reason !== 'string' || !/^[a-z][a-z0-9-]{0,29}$/.test(reason)) {
+      throw new TypeError('atmos.surface.setBusy(reason, busy): reason must be lowercase letters, digits or hyphens');
+    }
+    if (typeof busy !== 'boolean') throw new TypeError('atmos.surface.setBusy(reason, busy): busy must be true or false');
+    return ask('frame.busy', reason, busy);
+  },
   /**
    * The same, kept up to date for you: every element with a
    * data-atmos-glass="panel|shell" attribute (optionally
@@ -1094,8 +1110,8 @@ export { commandsApi as commands };
 
 /**
  * System notifications (the Notification API doesn't work in frames).
- * Needs "notifications" in "permissions.browser". Experimental (none in
- * the Atmos session, which shows no notifications).
+ * Needs "notifications" in "permissions.browser". Experimental: shown as a
+ * toast in the Atmos window.
  *   show({ title, body?, tag?, silent? })  resolves true once shown, false
  *                                          where the system has none
  *   onClick(({ tag }) => ...)              the user clicked one of this
@@ -1105,7 +1121,18 @@ export { commandsApi as commands };
  */
 export const notifications = Object.freeze({
   show: options => ask('notifications.show', options),
-  onClick: fn => subscribe('notificationClick', fn),
+  onClick(fn) {
+    const listener = subscribe('notificationClick', fn);
+    // The first listener in this frame tells Atmos one listens, so a click
+    // comes here instead of opening the panel; the last to go tells it none.
+    if (topics.get('notificationClick')?.size === 1) ask('events.subscribe', 'notificationClick').catch(error => {
+      console.error('[atmos-sdk] cannot listen for notification clicks:', error.message);
+    });
+    return () => {
+      listener();
+      if (!topics.get('notificationClick')?.size) notify('events.unsubscribe', 'notificationClick');
+    };
+  },
 });
 
 // ── Full access ──────────────────────────────────────────────────────────────

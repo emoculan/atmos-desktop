@@ -1,0 +1,42 @@
+ROUND 1 before
+TIMING {"visit":"first","smallMs":147.6,"allMs":147.6,"frames":10,"gapsAtLeast50Ms":0,"maxGapMs":16.8}
+TIMING {"visit":"reopen","smallMs":147.9,"allMs":147.9,"frames":10,"gapsAtLeast50Ms":0,"maxGapMs":16.8}
+ROUND 1 after
+TIMING {"visit":"first","smallMs":32,"allMs":132,"frames":9,"gapsAtLeast50Ms":0,"maxGapMs":16.8}
+TIMING {"visit":"reopen","smallMs":30.5,"allMs":30.5,"frames":3,"gapsAtLeast50Ms":0,"maxGapMs":16.8}
+ROUND 2 after
+TIMING {"visit":"first","smallMs":32,"allMs":148.5,"frames":10,"gapsAtLeast50Ms":0,"maxGapMs":16.8}
+TIMING {"visit":"reopen","smallMs":32.6,"allMs":32.6,"frames":3,"gapsAtLeast50Ms":0,"maxGapMs":17}
+ROUND 2 before
+TIMING {"visit":"first","smallMs":149.2,"allMs":149.2,"frames":10,"gapsAtLeast50Ms":0,"maxGapMs":16.8}
+TIMING {"visit":"reopen","smallMs":149.3,"allMs":149.3,"frames":10,"gapsAtLeast50Ms":0,"maxGapMs":16.8}
+ROUND 3 before
+TIMING {"visit":"first","smallMs":147.7,"allMs":147.7,"frames":10,"gapsAtLeast50Ms":0,"maxGapMs":16.8}
+TIMING {"visit":"reopen","smallMs":149.5,"allMs":149.5,"frames":10,"gapsAtLeast50Ms":0,"maxGapMs":16.8}
+ROUND 3 after
+TIMING {"visit":"first","smallMs":31.7,"allMs":115.1,"frames":8,"gapsAtLeast50Ms":0,"maxGapMs":16.8}
+TIMING {"visit":"reopen","smallMs":47.6,"allMs":47.6,"frames":4,"gapsAtLeast50Ms":0,"maxGapMs":16.8}
+ROUND 4 after
+TIMING {"visit":"first","smallMs":32.6,"allMs":99.4,"frames":7,"gapsAtLeast50Ms":0,"maxGapMs":16.7}
+TIMING {"visit":"reopen","smallMs":32.6,"allMs":32.6,"frames":3,"gapsAtLeast50Ms":0,"maxGapMs":16.8}
+ROUND 4 before
+TIMING {"visit":"first","smallMs":165.4,"allMs":165.4,"frames":11,"gapsAtLeast50Ms":0,"maxGapMs":16.9}
+TIMING {"visit":"reopen","smallMs":148.7,"allMs":148.7,"frames":10,"gapsAtLeast50Ms":0,"maxGapMs":16.7}
+ROUND 5 before
+TIMING {"visit":"first","smallMs":147.5,"allMs":147.5,"frames":10,"gapsAtLeast50Ms":0,"maxGapMs":16.8}
+TIMING {"visit":"reopen","smallMs":148.2,"allMs":148.2,"frames":10,"gapsAtLeast50Ms":0,"maxGapMs":16.8}
+ROUND 5 after
+TIMING {"visit":"first","smallMs":33.1,"allMs":132.6,"frames":9,"gapsAtLeast50Ms":0,"maxGapMs":16.8}
+TIMING {"visit":"reopen","smallMs":32.8,"allMs":32.8,"frames":3,"gapsAtLeast50Ms":0,"maxGapMs":16.7}
+ROUND 6 after
+TIMING {"visit":"first","smallMs":31.6,"allMs":115,"frames":8,"gapsAtLeast50Ms":0,"maxGapMs":16.9}
+TIMING {"visit":"reopen","smallMs":32.1,"allMs":32.1,"frames":3,"gapsAtLeast50Ms":0,"maxGapMs":16.8}
+ROUND 6 before
+TIMING {"visit":"first","smallMs":166,"allMs":166,"frames":11,"gapsAtLeast50Ms":0,"maxGapMs":16.8}
+TIMING {"visit":"reopen","smallMs":149.4,"allMs":149.4,"frames":10,"gapsAtLeast50Ms":0,"maxGapMs":16.9}
+ROUND 7 before
+TIMING {"visit":"first","smallMs":164.1,"allMs":164.1,"frames":11,"gapsAtLeast50Ms":0,"maxGapMs":16.9}
+TIMING {"visit":"reopen","smallMs":149.4,"allMs":149.4,"frames":10,"gapsAtLeast50Ms":0,"maxGapMs":16.9}
+ROUND 7 after
+TIMING {"visit":"first","smallMs":32.4,"allMs":115.9,"frames":8,"gapsAtLeast50Ms":0,"maxGapMs":16.8}
+TIMING {"visit":"reopen","smallMs":32.2,"allMs":32.2,"frames":3,"gapsAtLeast50Ms":0,"maxGapMs":16.8}

@@ -87,11 +87,11 @@ html[data-bar-join] :is(.sidebar-footer-brand, .taskbar-tray[data-side="left"]) 
 .taskbar-record-dot { flex:none; width:8px; height:8px; border-radius:50%; background:var(--color-negative, #f87171); animation:taskbar-record-pulse 1.6s ease-in-out infinite; }
 @keyframes taskbar-record-pulse { 50% { opacity:.35; } }
 @media (prefers-reduced-motion: reduce) { .taskbar-record-dot { animation:none; } }
-/* The shell is solid, its lines straight; windows are the rounded things (11 Nov: "the shell should feel solid and
-   straight lines seem to make it feel that way, square selected effect would be a start"). No box behind an app: the
+/* The shell is solid, its lines straight; windows are the rounded things.
+ No box behind an app: the
    one with the keyboard is underlined, a straight line under its icon, and the rest are dimmer. A running app has a
-   short dash where the line would be. Not Windows 11's rounded box and pill ("so cheap"), and not the bar's top edge
-   lit above a grey column, tried and not liked (11 Nov: "underline", of four square ways). */
+   short dash where the line would be. Not Windows 11's rounded box and pill, and not the bar's top edge
+   lit above a grey column, tried and not liked (11 Nov; of four square ways). */
 #sidebar-footer.is-taskbar .taskbar-entry .taskbar-entry-icon { opacity:.6; transition:opacity .12s ease; }
 #sidebar-footer.is-taskbar .taskbar-entry:is(.active, :hover, :focus-visible, .is-dragging) .taskbar-entry-icon { opacity:1; }
 #sidebar-footer.is-taskbar .taskbar-tray-item:is(.taskbar-record, .opens):hover { background:rgba(var(--ink-rgb),.05); color:rgb(var(--ink-rgb)); }
@@ -137,7 +137,6 @@ html[data-bar-join] :is(.sidebar-footer-brand, .taskbar-tray[data-side="left"]) 
 .taskbar-window-item.is-minimised { opacity:.6; }
 .taskbar-window-item .taskbar-entry-icon :is(img, svg) { width:20px; height:20px; object-fit:contain; stroke-width:1.75; }
 .taskbar-window-title { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.taskbar-entries-gap { width:1px; height:22px; margin:0 4px; background:rgba(var(--ink-rgb),.12); flex:0 0 auto; }
 #sidebar-footer.is-taskbar .sidebar-footer-brand:is(.has-update, .has-attention)::after { content:''; position:absolute; top:-3px; right:-4px; width:7px; height:7px; border-radius:50%; box-shadow:0 0 0 2px rgba(var(--surface-rgb),.9); pointer-events:none; }
 #sidebar-footer.is-taskbar .sidebar-footer-brand.has-update::after { background:rgb(129,140,248); }
 #sidebar-footer.is-taskbar .sidebar-footer-brand.has-attention::after { background:#f87171; }
@@ -152,6 +151,15 @@ html[data-bar-join] :is(.sidebar-footer-brand, .taskbar-tray[data-side="left"]) 
 .taskbar-slot-text:has(+ .taskbar-slot-sub:empty) { font-size:1.12rem; }
 .taskbar-slot-sub { font-size:.64rem; color:rgba(var(--ink-rgb),.6); }
 .taskbar-slot.is-dim > * { opacity:.5; }
+/* A notification (taskbar-tray.js): it opens out of its picture, which stays put; faint once its time is up. */
+#sidebar-footer.is-taskbar .taskbar-slot[data-tray="notice"] { overflow:clip; justify-content:flex-end; }
+.taskbar-slot[data-tray="notice"] > * { flex:none; transition:opacity .6s ease; }
+/* Clicked once: what it says, on its second line. */
+#sidebar-footer.is-taskbar .taskbar-slot[data-tray="notice"].is-read { max-width:min(640px, 45vw); }
+.taskbar-slot[data-tray="notice"].is-read > .taskbar-slot-lines { flex:0 1 auto; }
+.taskbar-slot[data-tray="notice"] .atmos-extension-icon { order:1; }
+#sidebar-footer.is-taskbar .taskbar-tray[data-side="left"] .taskbar-slot[data-tray="notice"] { justify-content:flex-start; }
+.taskbar-tray[data-side="left"] .taskbar-slot[data-tray="notice"] .atmos-extension-icon { order:-1; }
 #sidebar-footer.is-taskbar .taskbar-slot .atmos-extension-icon { opacity:.8; }
 #sidebar-footer.is-taskbar .taskbar-slot:focus-visible { outline:1px solid rgba(var(--ink-rgb),.45); outline-offset:-1px; }
 :is(.taskbar-slot, .taskbar-record, .taskbar-panels).is-dragging { z-index:1; background:rgba(var(--ink-rgb),.08); }
@@ -176,9 +184,9 @@ html[data-bar-join] :is(.sidebar-footer-brand, .taskbar-tray[data-side="left"]) 
 /* Glass, as the taskbar: the window is exactly the bar (Hyprland blurs behind it). */
 html[data-surface="bar"] { --bar-opacity:var(--shell-opacity, .88); }
 /* Part of the taskbar, at the screen's edge (shell-windows.cjs barPlace): square, its field in the taskbar's row, on the taskbar's own glass; the taskbar's line runs up the side and along the top of what stands on it, so the two are one shape.
-   What's drawn isn't the window's rectangle (the rail): Atmos's compositor blurs only what it draws above the taskbar (src/atmos/glass.cpp drawnOnly, 3 Dec). Nothing here doubles the taskbar's glass (3 Nov: "they're double overlayed"): the field adds none of its own over it. What stands above the taskbar is its tint over the blurred wallpaper, at the taskbar's own opacity. */
+   What's drawn isn't the window's rectangle (the rail): Atmos's compositor blurs only what it draws above the taskbar (src/atmos/glass.cpp drawnOnly, 3 Dec). Nothing here doubles the taskbar's glass: the field adds none of its own over it. What stands above the taskbar is its tint over the blurred wallpaper, at the taskbar's own opacity. */
 .bar-window {
-  /* The taskbar's own glass, its tint and opacity, not a stronger one: 94 % read as a darker layer over it (11 Nov: "make the background the same as the taskbar, it had an extra layer"). */
+  /* The taskbar's own glass, its tint and opacity, not a stronger one: 94 % read as a darker layer over it. */
   --surface-rgb:var(--taskbar-rgb, 22,22,24); --bar-opacity:var(--taskbar-opacity, .88);
   position:absolute; left:0; top:0; width:100%; height:100vh; box-sizing:border-box; display:flex; flex-direction:column; justify-content:flex-end; overflow:hidden;
 }
@@ -263,7 +271,7 @@ html[data-surface="bar"] { --bar-opacity:var(--shell-opacity, .88); }
 .switcher-entry-frame.has-shot .switcher-entry-glyph { visibility:hidden; }
 .switcher-entry-shot { display:block; border-radius:4px; animation:switcher-shot-in .14s ease-out; }
 @keyframes switcher-shot-in { from { opacity:0; } }
-/* Closed (a middle click): shrinks away where it was, then the rest close up (switcher.js drop). */
+/* Closed: shrinks away where it was, then the rest close up (switcher.js drop). */
 .switcher-entry.is-closing { pointer-events:none; animation:switcher-entry-out .16s cubic-bezier(.4,0,1,1) forwards; }
 @keyframes switcher-entry-out { to { opacity:0; transform:scale(.9); } }
 /* Minimised: there, but put away. */

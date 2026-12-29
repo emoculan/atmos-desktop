@@ -10,6 +10,53 @@ const load = () => import(pathToFileURL(path.join(__dirname, 'model.js')).href);
 const odd = { bytes: Buffer.from('/home/me/f\xff', 'latin1').toString('base64'), text: '/home/me/f�' };
 const entry = (name, more = {}) => ({ name, kind: 'file', size: 0, mtime: 0, hidden: name.startsWith?.('.') ?? false, ...more });
 
+test('selection totals reuse the preview measurement and skip folder links', async () => {
+  const M = await load();
+  const { createFolderSizes } = await import('./folder-sizes.js');
+  const folder = name => entry(name, { kind: 'folder' });
+  const first = folder('a');
+  const calls = [];
+  const queue = createFolderSizes({ changed() {}, read: async name => {
+    calls.push(name);
+    return { bytes: { a: 123, empty: 0, b: 234 }[name] };
+  } });
+  const spec = item => ({ item, path: item.name, valid: () => true });
+  await queue.info(spec(first));
+  assert.equal(M.folderRows(first).find(([label]) => label === 'Size')[1], '123 B');
+  const items = [first, entry('file', { size: 99 }), folder('empty'), folder('b'),
+    entry('link', { kind: 'link', target: 'folder' })];
+  queue.want(items.map(spec));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(M.sizeLabel(items), '456 B');
+  queue.want(items.map(spec));
+  assert.equal(M.sizeLabel([...items]), '456 B', 'the same selection redraws immediately');
+  assert.deepEqual(calls, ['a', 'empty', 'b']);
+  assert.equal(M.sizeLabel([items[2]]), '0 B');
+});
+
+test('partial selections say at least; a changed selection stops queued walks', async () => {
+  const M = await load();
+  const { createFolderSizes } = await import('./folder-sizes.js');
+  const a = entry('a', { kind: 'folder' }), b = entry('b', { kind: 'folder' });
+  const calls = [];
+  const queue = createFolderSizes({ changed() {}, read: async name => {
+    calls.push(name);
+    if (name === 'b') throw new Error('unreadable');
+    return { bytes: 123, capped: true };
+  } });
+  const spec = item => ({ item, path: item.name, valid: () => true });
+  const file = entry('file', { size: 99 });
+  queue.want([spec(a), spec(b)]);
+  queue.want([]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(M.sizeLabel([file]), '99 B');
+  assert.deepEqual(calls, ['a']);
+  assert.equal(b.folderPending, false);
+  assert.equal(M.sizeLabel([a, file]), 'At least 222 B (incomplete)');
+  await queue.info(spec(b));
+  assert.equal(M.sizeLabel([b, file]), 'At least 99 B (incomplete)');
+});
+
 test('a song\'s time: minutes and seconds, hours when it has them', async () => {
   const M = await load();
   assert.deepEqual([0, 7.9, 65, 599, 3723, NaN, -3].map(M.clockOf), ['0:00', '0:07', '1:05', '9:59', '1:02:03', '0:00', '0:00']);
@@ -445,4 +492,45 @@ test('a new text file\'s name: not one taken (case aside)', async () => {
   const M = await load();
   assert.equal(M.newFileName([]), 'New file.txt');
   assert.equal(M.newFileName(['new file.TXT', 'New file (2).txt']), 'New file (3).txt');
+});
+
+test('folder size summaries agree with rows, count zero bytes, and distinguish the index, pending and incomplete walks', async () => {
+  const M = await load();
+  const folders = Array.from({ length: 10 }, (_, i) => entry(`folder-${i}`, { kind: 'folder', folderInfo: { items: 1, folders: 0, bytes: 100, capped: false, unreadable: 0 } }));
+  const files = Array.from({ length: 5 }, (_, i) => entry(`file-${i}`, { size: 20 }));
+  const chosen = [...folders, ...files];
+  assert.equal(M.sizeLabel(chosen), '1.1 KB');
+  assert.equal(M.folderRows(folders[0]).find(([label]) => label === 'Size')[1], M.sizeLabel([folders[0]]));
+  const empty = entry('empty', { kind: 'folder', folderInfo: { items: 0, folders: 0, bytes: 0, capped: false, unreadable: 0 } });
+  assert.equal(M.sizeLabel([empty]), '0 B');
+  const unknown = entry('unknown', { kind: 'folder' });
+  assert.equal(M.sizeLabel([unknown]), 'Size unavailable');
+  unknown.folderPending = true;
+  assert.equal(M.sizeLabel([...files, unknown]), 'Calculating…');
+  unknown.folderPending = false;
+  unknown.folderInfo = null;
+  assert.equal(M.sizeLabel([...files, unknown]), 'At least 100 B (incomplete)');
+  unknown.folderInfo = { bytes: 0, capped: true };
+  assert.equal(M.sizeLabel([unknown], { short: true }), '≥ 0 B');
+  unknown.folderInfo = { bytes: 40, capped: false, unreadable: 1 };
+  assert.equal(M.sizeLabel([...files, unknown]), 'At least 140 B (incomplete)');
+  assert.equal(M.sizeLabel([entry('indexed', { kind: 'folder', total: 0 })]), '0 B (indexed estimate)');
+  const link = entry('link', { kind: 'link', target: 'folder', size: 9 });
+  assert.equal(M.sizeLabel([link, empty]), '9 B');
+});
+
+test('Size puts unknown folders after measured ones in either direction and sorts using the new recursive sizes', async () => {
+  const M = await load();
+  const items = [
+    entry('empty', { kind: 'folder', folderInfo: { bytes: 0 } }),
+    entry('unknown', { kind: 'folder' }),
+    entry('unreadable', { kind: 'folder', folderInfo: null }),
+    entry('big', { kind: 'folder', total: 10, folderInfo: { bytes: 100 } }),
+    entry('indexed', { kind: 'folder', total: 50 }),
+  ];
+  for (const descending of [false, true]) {
+    const names = descending ? ['big', 'indexed', 'empty', 'unreadable', 'unknown'] : ['empty', 'indexed', 'big', 'unreadable', 'unknown'];
+    assert.deepEqual(M.visibleEntries(items, { sort: { key: 'size', descending } }).map(item => item.name), names);
+    assert.deepEqual(items.slice().sort(M.comparator({ key: 'size', descending })).map(item => item.name), names);
+  }
 });

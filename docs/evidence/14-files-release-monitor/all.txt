@@ -1,0 +1,122 @@
+── test:core
+﹣ Atmos Browser's own table (its panel's keys) agrees with Core's (its pages' keys) (0.139958ms) # Atmos Browser isn’t here
+✖ through the real sandbox: an AppImage and a jar give their icon, name and version; the thumbnail keeps them (1305.825141ms)
+ℹ tests 1306
+ℹ suites 0
+ℹ pass 1304
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 1
+ℹ todo 0
+ℹ duration_ms 25265.116872
+✖ failing tests:
+✖ through the real sandbox: an AppImage and a jar give their icon, name and version; the thumbnail keeps them (1305.825141ms)
+── test:permissions
+ℹ tests 11
+ℹ suites 0
+ℹ pass 11
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 51.966063
+── test:build
+ℹ tests 35
+ℹ suites 0
+ℹ pass 35
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1312.76188
+── test:sdk
+ℹ tests 32
+ℹ suites 0
+ℹ pass 32
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 872.494695
+── test:linux
+ℹ tests 175
+ℹ suites 0
+ℹ pass 175
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 22485.899712
+── test:compositor
+── look
+11 tests, 0 failed
+── apps
+10 tests, 0 failed
+── Summary
+  FAIL  test:core
+  ok    test:permissions
+  ok    test:build
+  ok    test:sdk
+  ok    test:linux
+  ok    test:compositor
+1 of 6 suites failed.
+── test:core
+﹣ Atmos Browser's own table (its panel's keys) agrees with Core's (its pages' keys) (0.549892ms) # Atmos Browser isn’t here
+﹣ through the real sandbox: an AppImage and a jar give their icon, name and version; the thumbnail keeps them (2.703536ms) # bwrap, ffmpeg, squashfs-tools or bsdtar missing
+ℹ tests 1306
+ℹ suites 0
+ℹ pass 1304
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 2
+ℹ todo 0
+ℹ duration_ms 29604.838336
+── test:permissions
+ℹ tests 11
+ℹ suites 0
+ℹ pass 11
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 226.739545
+── test:build
+ℹ tests 35
+ℹ suites 0
+ℹ pass 35
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 6755.750595
+── test:sdk
+ℹ tests 32
+ℹ suites 0
+ℹ pass 32
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1182.794244
+── test:linux
+ℹ tests 175
+ℹ suites 0
+ℹ pass 175
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 63813.670043
+── test:compositor
+── look
+11 tests, 0 failed
+── apps
+10 tests, 0 failed
+── Summary
+  ok    test:core
+  ok    test:permissions
+  ok    test:build
+  ok    test:sdk
+  ok    test:linux
+  ok    test:compositor
+All 6 suites passed.

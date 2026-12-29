@@ -18,7 +18,8 @@
  *
  * Open goes, by the file's type (`route`):
  *
- *   image, video   Atmos's own viewer, in Files' window (files-media.cjs;
+ *   image, video   Atmos's own viewer, in Files' window, unless another app is
+ *                  set as the type's default (viewerFirst; files-media.cjs;
  *                  the types Chromium draws, as the name says; the main
  *                  process checks the content again before it serves it)
  *   anything else  its type's default app (gio open); Open with lists the
@@ -39,7 +40,7 @@
  * (application/x-dosexec) goes to the app for Windows programs
  * (application/x-msdownload: Wine), which runs it.
  */
-const fs = require('fs');
+const fs = require('./disk-fs.cjs');
 const os = require('os');
 const path = require('path');
 const { uriOf } = require('./files-places.cjs');
@@ -252,6 +253,7 @@ function openable(type, stat, hierarchy = NO_HIERARCHY) {
  *   appsFor(real, stat)   the apps gio has for its type: { type, apps: [{ id, name, default }] }
  *                         (none for what may never run)
  *   openWith(real, stat, id)  opens it with one of those: { ok, type, code? }
+ *   viewerFirst(real)     whether Files' own viewer opens it: it's the type's default, or nothing is
  */
 function createOpener({ execFile, spawn, env, entryFor = () => null, execFor = null, timeoutMs = 10000, hierarchy: readHierarchy = () => readMimeHierarchy(env || {}) }) {
   let hierarchy = null;
@@ -274,6 +276,13 @@ function createOpener({ execFile, spawn, env, entryFor = () => null, execFor = n
     const type = await typeOf(real);
     const allowed = allowedFor(type, stat);
     if (!allowed.open) return { ok: false, type, why: allowed.why };
+    // An unqualified gio open could fall back to a handler for generic executables.
+    if (APPIMAGE_TYPES.has(type)) {
+      const found = await mimeApps(type);
+      const installer = [found.default, ...found.registered].find(id =>
+        id && id !== OWN_VIEWER && entryFor(id) && !runsIt(id));
+      return installer ? openWith(real, stat, installer) : { ok: false, type, code: 'ENOAPP' };
+    }
     if (execFor) {
       const found = await mimeApps(type);
       // Files' own viewer couldn't show it, so it's asking here: the next app for it, never itself again.
@@ -310,10 +319,15 @@ function createOpener({ execFile, spawn, env, entryFor = () => null, execFor = n
     const found = await mimeApps(type);
     const apps = [];
     for (const id of found.registered.slice(0, 32)) {
-      const entry = entryFor(id);
+      const entry = id !== OWN_VIEWER && entryFor(id); // (Files has its own row for its viewer)
       if (entry && !runsIt(id)) apps.push({ id, name: entry.name, default: id === found.default });
     }
     return { type, apps };
+  }
+
+  async function viewerFirst(real) {
+    const app = (await mimeApps(await typeOf(real))).default;
+    return !app || app === OWN_VIEWER;
   }
 
   async function openWith(real, stat, id) {
@@ -339,7 +353,7 @@ function createOpener({ execFile, spawn, env, entryFor = () => null, execFor = n
     });
   }
 
-  return { typeOf, open, appsFor, openWith };
+  return { typeOf, open, appsFor, openWith, viewerFirst };
 }
 
 /** The environment apps start with: a Terminal shell's (terminalEnv), without the terminal's own variables. */

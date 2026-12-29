@@ -5,6 +5,8 @@ without the Atmos session or compositor: one Electron window, the Files
 window, on KDE Plasma (or another desktop). It is a fork helper, separate
 from the upstream Atmos desktop package.
 
+Use the [signed fork channel](ATMOS_FILES_RELEASE.md) for builds from `atmos-files`. The upstream channel described below remains available for installations without the fork marker.
+
 ## What it installs
 
 | Installed path | Source | What it does |
@@ -70,6 +72,12 @@ atmos-files uninstall
   `rollback`; a forced reinstall of the same version keeps the previous
   same-version directory and never moves or deletes a directory in use by a
   running Atmos Files process.
+- `update --notify` announces a version change after successful activation.
+  On the [fork channel](ATMOS_FILES_RELEASE.md), the updater checks the latest
+  published package against `fork-keys.json`. Each new signed version qualifies
+  even when the Files code is unchanged. Checking or reinstalling the current
+  version with `--force` produces no success notification. The upstream
+  watcher records commits and service starts silently.
 - `rollback` takes the same `update.lock` `flock` as `update` (failing without
   changing anything while an update holds it) and switches `current`/`VERSION`
   with the same atomic rename and restore-on-failure logic.

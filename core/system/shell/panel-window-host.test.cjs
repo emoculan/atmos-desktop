@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('events');
-const { createPanelWindowHost, ownWindowTitle, readsAsAtmos } = require('./panel-window-host.cjs');
+const { createPanelWindowHost, ownWindowTitle, ownWindowName, readsAsAtmos } = require('./panel-window-host.cjs');
 
 // Every temporary folder made here, removed once the tests are done.
 const temps = [];
@@ -39,7 +39,8 @@ function host() {
     warn: () => {},
   });
   const mapped = (address, title) => { list.push({ address, title, kind: 'panel', panel: panelHost.panelOf(title), workspace: { id: 1, name: '1' }, at: [0, 0], size: [800, 600] }); listener(list); };
-  return { panelHost, said, mapped };
+  const moved = (address, name) => { list.find(item => item.address === address).workspace = { id: 1, name }; listener(list); };
+  return { panelHost, said, mapped, moved };
 }
 
 test('a window the desktop page made (Settings\'): kept as a panel\'s, placed once mapped, on the taskbar (always quits), its buttons said by the page', () => {
@@ -126,6 +127,19 @@ test('a page with something not saved keeps its window open and in front when it
   close();
   panelHost.quitting();
   assert.equal(unload(), true, 'Atmos quitting: never held up');
+});
+
+test('minimised, and back: its page is told, once each', () => {
+  const { panelHost, mapped, moved } = host();
+  const win = fakeWindow(), heard = [];
+  const send = win.webContents.send;
+  win.webContents.send = (channel, value) => { if (channel === 'panel-window:away') heard.push(value); else send?.(channel, value); };
+  panelHost.adopt('atmos-settings', win, { label: 'Settings', ref: null, icon: null });
+  mapped('0xc5', 'Settings');
+  moved('0xc5', 'special:atmos-minimised');
+  moved('0xc5', 'special:atmos-minimised');
+  moved('0xc5', '1');
+  assert.deepEqual(heard, [true, false]);
 });
 
 test('fullscreen: said to the page; maximise in it, back to a window; maximise in a window, Hyprland\'s toggle', () => {
@@ -282,6 +296,18 @@ function rolesHost(specs) {
   const mapped = (address, title) => { list.push({ address, title, kind: 'panel', panel: panelHost.panelOf(title), workspace: { id: 1, name: '1' }, at: [5, 5], size: [800, 600] }); listener(list); };
   return { panelHost, made, roles, places, warnings, mapped };
 }
+
+test('a label a window can\'t have is told apart by the panel\'s id: every panel has a window', () => {
+  const taken = ['Terminal', 'Files', 'Sable', 'Settings'];
+  assert.equal(ownWindowName('Reckon', 'reckon', taken), 'Reckon');
+  assert.equal(ownWindowName('Sable', 'my-charts', taken), 'Sable (my-charts)');
+  assert.equal(ownWindowName('terminal', 'shell-two', taken), 'terminal (shell-two)');
+  assert.equal(ownWindowName('Atmos Wallet', 'atmos-wallet', taken), 'App (atmos-wallet)', 'never one that reads as Atmos\'s own');
+  for (const label of ['', '   ', '\u0007', null, undefined]) assert.ok(ownWindowName(label, 'blank', taken).endsWith('(blank)'), String(label));
+  const long = ownWindowName('Files', 'x'.repeat(64), taken);
+  assert.ok(long && long.length <= 60, 'the longest id there is');
+  assert.equal(ownWindowName('S'.repeat(80), 'long-one', [...taken, 'S'.repeat(60)]), `${'S'.repeat(49)} (long-one)`);
+});
 
 test('V15: a community window\'s id: its panel\'s in a namespace of its own, as long as a panel id can be', () => {
   assert.equal(ownWindowId('reckon'), 'community:reckon');

@@ -546,6 +546,40 @@ test('update verifies the signed index and SHA-256, gates candidate behavior, sw
   }
 });
 
+test('each verified fork release notifies once even with identical Files content', () => {
+  const h = setupUpdaterHome();
+  try {
+    const { sign, imageName } = require('../atmos-files-standalone/release/pipeline.cjs');
+    const key = makeKey();
+    fs.writeFileSync(path.join(h.dataDir, 'fork-channel'), '');
+    fs.writeFileSync(path.join(h.dataDir, 'fork-keys.json'), JSON.stringify(trustedKeysDoc(key)));
+    const release = path.join(h.t.dir, 'release');
+    const fixture = path.join(h.t.dir, 'fixture');
+    const update = (...args) => {
+      const run = spawnSync(h.bin, ['update', '--notify', ...args], { encoding: 'utf8', env: h.env, timeout: 60000 });
+      assert.strictEqual(run.status, 0, run.stderr);
+    };
+    const notes = () => fs.readFileSync(h.notifyLog, 'utf8').trim().split('\n');
+    for (const [i, version] of ['2.0.26', '2.0.27'].entries()) {
+      writeCandidateFixture(fixture, `${version}+files.1`, { prepared: true });
+      fs.writeFileSync(path.join(fixture, 'resources/app/core/system/files/host/atmos-folder-scan'), '', { mode: 0o755 });
+      const file = path.join(release, imageName(version));
+      makeFakeAppImage(file, fixture);
+      const index = sign(file, version, 'a'.repeat(64), 'b'.repeat(40), 'c'.repeat(40), 'd'.repeat(40), key.privateKey);
+      fs.writeFileSync(path.join(release, 'index.json'), JSON.stringify(index));
+      update();
+      assert.strictEqual(notes().length, i + 1);
+      assert.ok(notes()[i].includes(`Atmos Files güncellendi (${version}+files.1)`));
+      assert.ok(notes()[i].includes('string:desktop-entry:atmos-files'));
+      update();
+      update('--force');
+      assert.strictEqual(notes().length, i + 1, 'rechecking or reinstalling the same package stays quiet');
+    }
+  } finally {
+    fs.rmSync(h.t.dir, { recursive: true, force: true });
+  }
+});
+
 test('update skips when another update holds the lock', () => {
   const h = setupUpdaterHome();
   try {
@@ -600,6 +634,7 @@ test('same-version --force uses unique directories and keeps running and previou
 
     let forced = spawnSync(h.bin, ['update', '--force', '--notify'], { encoding: 'utf8', env: h.env, timeout: 60000 });
     assert.strictEqual(forced.status, 0, forced.stderr);
+    assert.strictEqual(fs.readFileSync(h.notifyLog, 'utf8').trim().split('\n').length, 1);
     const target1 = fs.readlinkSync(path.join(h.dataDir, 'current'));
     assert.match(target1, /^versions\/2\.0\.99\.[A-Za-z0-9]+$/, 'forced reinstall uses a unique directory');
     assert.notStrictEqual(target1, 'versions/2.0.99');

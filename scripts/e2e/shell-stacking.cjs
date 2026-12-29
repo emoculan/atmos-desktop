@@ -24,7 +24,8 @@
 const { _electron: electron } = require('playwright-core');
 const fs = require('fs'), os = require('os'), path = require('path'), net = require('net');
 const { spawn } = require('child_process');
-const { isolatedEnv, atmosWindow, installCommunityPanel, showCommunityPanel } = require('./isolate.cjs');
+const { isolatedEnv, atmosWindow } = require('./isolate.cjs');
+const { lua } = require('../../core/js/core/hypr.cjs');
 
 const repo = path.resolve(__dirname, '../..');
 const { optionalExtensionsRoot } = require('./isolate.cjs');
@@ -55,7 +56,6 @@ const ask = text => (chain = chain.then(() => new Promise(resolve => { answers.p
 (async () => {
   const { home, env, installRoot } = isolatedEnv('atmos-shell-stacking-');
   // A panel in Atmos's own window (every bundled one has a window of its own since step 6c).
-  installCommunityPanel(installRoot);
   const runtime = path.join(home, 'run');
   const hyprDir = path.join(runtime, 'hypr', 'E2E');
   fs.mkdirSync(hyprDir, { recursive: true, mode: 0o700 });
@@ -91,7 +91,6 @@ const ask = text => (chain = chain.then(() => new Promise(resolve => { answers.p
     await ask(`map 0xa1 ${pid} 0 0 3072 1728 1 1 atmos ATMOS`);
     const page = await atmosWindow(app);
     await page.waitForFunction(() => window.__atmosBootComplete === true, null, { timeout: 60000 });
-    await showCommunityPanel(page);
     send('activewindowv2>>a1');
     lastFocus = '0xa1';
     const desktop = fn => page.evaluate(fn);
@@ -132,7 +131,7 @@ const ask = text => (chain = chain.then(() => new Promise(resolve => { answers.p
 
     current = 'the desktop forward, Finance back from the taskbar';
     const taskbar = app.windows().find(w => !w.isClosed() && w.url().startsWith('atmos-app://local/shell.html?surface=taskbar'));
-    await taskbar.evaluate(() => document.querySelector('.taskbar-entry[data-kind="panel"]')?.click());
+    await ask(`eval ${lua.focusWindow('0xa1')}; ${lua.raiseWindow('0xa1')}`);
     await sleep(800);
     const desktopFront = await ask('top 1000 500');
     await waitFor(() => taskbar.evaluate(id => !!document.querySelector(`.taskbar-entry[data-id="panel:${id}"]`), financeId), Boolean);
@@ -141,11 +140,11 @@ const ask = text => (chain = chain.then(() => new Promise(resolve => { answers.p
     const onTop = await ask('top 1000 500');
     const clicked = await ask('click 1000 500');
     await afterwards();
-    check('the desktop window brought forward (the taskbar), then Finance from the taskbar: Finance on top and taking the click',
+    check('the desktop window brought forward, then Finance from the taskbar: Finance on top and taking the click',
       desktopFront === '0xa1' && onTop === '0xb1' && clicked === '0xb1', { desktopFront, onTop, clicked });
 
     current = 'the same with Alt+Tab';
-    await taskbar.evaluate(() => document.querySelector('.taskbar-entry[data-kind="panel"]')?.click());
+    await ask(`eval ${lua.focusWindow('0xa1')}; ${lua.raiseWindow('0xa1')}`);
     await sleep(800);
     const desktopAgain = await ask('top 1000 500');
     fs.writeFileSync(path.join(runtime, 'atmos', 'control'), 'switcher-next\n');
@@ -218,6 +217,29 @@ const ask = text => (chain = chain.then(() => new Promise(resolve => { answers.p
     check('rev/restack: a stuck state (Hyprland\'s maximise, the desktop let over it, the keyboard Finance\'s) put right: on top is the window with the keyboard, taking the click; Finance maximised Atmos\'s way',
       stuck.top !== stuck.focused && restacked.top === restacked.focused && click === restacked.focused && restacked.finance?.fullscreen === 0 && /put right/.test(said),
       { stuck, restacked, click, said });
+
+    current = 'Order Windows';
+    await ask('map 0xc1 9001 300 200 1400 900 1 1 kitty Terminal');
+    send('openwindow>>c1,1,kitty,Terminal');
+    await ask('tick');
+    const rects = async () => Object.fromEntries(JSON.parse(await ask('clients')).filter(item => ['0xb1', '0xc1'].includes(item.address)).map(item => [item.address, [...item.at, ...item.size]]));
+    const over = ({ '0xb1': a, '0xc1': b }) => a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
+    // Typed into the launcher, and Enter; the glide's timers run by the model's ticks.
+    const typed = async text => {
+      await page.evaluate(async line => (await import('atmos-core/core/command-bar.js')).openCommandBar(line), text);
+      await sleep(500);
+      await app.windows().find(w => !w.isClosed() && w.url().startsWith('atmos-app://local/shell.html?surface=bar')).keyboard.press('Enter');
+      for (let i = 0; i < 70; i++) { await ask('tick'); await sleep(8); }
+    };
+    const mess = await rects();
+    await typed('order');
+    const ordered = await rects();
+    await sleep(400);
+    await typed('order undo');
+    const undone = await rects();
+    check('order, typed into the launcher: the windows side by side, none over another, on the screen; order undo: as they were',
+      over(mess) && !over(ordered) && Object.values(ordered).every(([x, y, w, h]) => x >= 0 && y >= 0 && x + w <= 3072 && y + h <= 1674) && JSON.stringify(undone) === JSON.stringify(mess),
+      { mess, ordered, undone });
   } catch (error) {
     check(`finished (stalled at: ${current})`, false, error.stack || String(error));
   } finally {

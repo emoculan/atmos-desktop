@@ -12,7 +12,6 @@
  *   plan / paste / cancel       copy and move (files-transfer.cjs)
  *   open(value)                 a folder (the window goes there) or a file
  *                               with its default app, never run (files-open.cjs)
- *   openTerminal(value)         a terminal in a folder (Konsole or Alacritty)
  *   infos(dir, names)           entries looked up again (what a watch said changed)
  *   media / mediaKeep / mediaRelease / serve
  *                               the viewer's images and videos, by token
@@ -59,6 +58,7 @@ const { createSearches, searchTestEnv } = require('./files-search.cjs');
 const { createWatch } = require('./files-watch.cjs');
 const { createOpener } = require('./files-open.cjs');
 const { gateFs } = require('./files-gate.cjs');
+const { createFolderInfo } = require('./files-folder-info.cjs');
 const { createMediaTokens, serveMedia, sniff, sniffAudio, SNIFF_BYTES } = require('./files-media.cjs');
 const { createSandbox, TOOL_LIMITS } = require('./files-sandbox.cjs');
 const TOOLS = require('./files-tools.cjs');
@@ -86,8 +86,6 @@ const MAX_COVER_BYTES = 10 * 1024 * 1024;
 const MAX_COVER_SCAN = 10000; // names looked at in a song's folder for one
 const MAX_INFOS = 500;         // entries looked up at once (a watch's changes)
 const MAX_THUMBS = 400;        // thumbnails asked for at once (what a tab shows)
-const FOLDER_ENTRIES = 20000;  // a folder's size: entries walked at most…
-const FOLDER_MS = 2000;        // …and for at most this long
 const REFRESH_MS = 5000;
 const MAX_TOOL_ITEMS = 500;      // files converted, or items zipped, at once
 const TOOL_MS = 6 * 60 * 60 * 1000; // a tool's run at most (a long video)
@@ -99,9 +97,10 @@ const fail = (code, message) => Object.assign(new Error(message), { code });
  * thumbnails, dataHome, configHome }): `fs` Node's fs (its promises used
  * for everything but watching); paths as plain strings (UTF-8).
  */
-function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => new Set(), removableOffers = () => [], appEnv = null, entryFor = () => null, execFor = () => null, findTerminal = () => findSystemBin('konsole') || findSystemBin('alacritty'), procIo, readMountinfo = null, home, user, uid, userData, thumbnails, dataHome, configHome, cacheHome = null, sandbox = null, forkSearch = null, now = () => new Date() }) {
+function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => new Set(), removableOffers = () => [], appEnv = null, entryFor = () => null, execFor = () => null, procIo, readMountinfo = null, home, user, uid, userData, thumbnails, dataHome, configHome, cacheHome = null, fastFolders = false, sandbox = null, forkSearch = null, now = () => new Date() }) {
   // Every call through a gate: a hung mount holds two of the main process's threads at most (files-gate.cjs).
   const fsp = gateFs(fs.promises);
+  let folderSizes;
   const bytes = text => Buffer.from(text, 'utf8').toString('latin1');
   const HOME = bytes(home);
   const CONFIG = bytes(configHome);
@@ -152,15 +151,16 @@ function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => n
       protected: await Promise.all(roots.protected.map(realOrSelf)),
     });
     refreshed = Date.now();
+    setFolderMounts(mounts);
   }
   // The policy as of at most REFRESH_MS ago (each action asks; a drive plugged in is seen within that).
   const current = async () => {
     if (Date.now() - refreshed > REFRESH_MS) await refresh();
   };
   // The mount holding a real path (the longest mount point it's inside).
-  const mountFor = real => {
+  const mountFor = (real, table = mounts) => {
     let best = null;
-    for (const mount of mounts) if (P.isInside(real, mount.mountPoint) && (!best || mount.mountPoint.length > best.mountPoint.length)) best = mount;
+    for (const mount of table) if (P.isInside(real, mount.mountPoint) && (!best || mount.mountPoint.length > best.mountPoint.length)) best = mount;
     return best;
   };
   const mountOf = real => mountFor(real)?.mountPoint ?? null;
@@ -206,7 +206,7 @@ function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => n
       return result;
     },
   };
-  // A song looked at (preview.js): one cover and one shape read at a time a window, the one before stopped.
+  // A song looked at (preview.js) or played (song.js): one cover for each and one shape read at a time a window, the one before stopped.
   const songReads = new Map(); // `${what}\0${owner key}` -> AbortController
   async function songRead(what, owner, work) {
     const key = `${what}\0${owner.key}`, mine = new AbortController();
@@ -266,6 +266,7 @@ function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => n
     }
     return {
       name: P.toIpc(name), id: P.identity(stat), kind, target, size,
+      ...(kind === 'folder' && folderSizes.listed(full, stat)),
       mtime: stat.mtimeMs, exec: kind === 'file' && (stat.mode & 0o111) !== 0, hidden: name.startsWith('.'),
     };
   }
@@ -305,11 +306,48 @@ function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => n
 
   // ── Tools: one at a time per window, stopped as the window goes ──
   const toolRuns = new Map(); // owner key -> AbortController
+  // A size walk only needs mount boundaries and the existing read policy.
+  // It never resolves writable roots or replaces the foreground policy.
+  let folderMounts = [], folderRefreshed = 0;
+  function setFolderMounts(found) {
+    if (JSON.stringify(found) !== JSON.stringify(folderMounts)) folderSizes.invalidate();
+    folderMounts = found;
+    folderRefreshed = Date.now();
+  }
+  async function currentFolderMounts(io) {
+    if (Date.now() - folderRefreshed <= REFRESH_MS) return;
+    const text = readMountinfo ? await readMountinfo() : (await io.readFile(P.fsPath('/proc/self/mountinfo'))).toString('latin1');
+    if (text == null) throw fail('EIO', 'Cannot read mounts');
+    setFolderMounts(places.parseMountinfo(text));
+  }
+  const heavy = () => transfers.busy() || toolRuns.size > 0;
+  // Reuse the normal tab change channel. Only the affected row is listed
+  // again, even if the edited file is several directories beneath it.
+  const sizeListeners = new Set();
+  function onDirty(where) {
+    if (where === ATMOS_CACHE || policy.guarded().includes(where)) return;
+    folderSizes.invalidate(where);
+    for (const listener of sizeListeners) listener.changed(where);
+  }
+  const workers = fastFolders ? require('./files-folder-workers.cjs').createFolderWorkers({
+    mountFor: where => mountFor(where, folderMounts), mounts: () => folderMounts, heavy, onDirty,
+  }) : null;
+  const hints = fastFolders ? require('./files-size-hints.cjs').createSizeHints(
+    posix.join(cacheHome || posix.dirname(thumbnails), 'atmos'), { fs, gate: fsp.gate, now: () => Number(now()) }
+  ) : null;
+  folderSizes = createFolderInfo({
+    fs: fs.promises, gate: fsp.gate, policy: live, current: currentFolderMounts,
+    mountOf: real => mountFor(real, folderMounts)?.mountPoint ?? null,
+    heavy, workers, hints,
+    now: () => Number(now()),
+  });
   async function withTool(owner, fn) {
     if (toolRuns.has(owner.key)) throw fail('EBUSY', 'Another is still going');
     const run = new AbortController();
     toolRuns.set(owner.key, run);
-    try { return await fn(run.signal); } finally { if (toolRuns.get(owner.key) === run) toolRuns.delete(owner.key); }
+    folderSizes.invalidate();
+    try { return await fn(run.signal); }
+    finally { folderSizes.invalidate(); if (toolRuns.get(owner.key) === run) toolRuns.delete(owner.key); }
   }
   /** A hidden part file in `dir` for a result called `name`, made new (never over anything): { handle, part }. */
   async function partFile(dir, name) {
@@ -353,7 +391,7 @@ function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => n
     return files;
   }
   /** One file converted with preset `id` beside itself: its path. */
-  async function convertOne(value, id, signal, progress) {
+  async function convertOne(value, id, size, signal, progress) {
     const { real } = await P.resolveRead(fsp, live, value);
     let checked;
     try { checked = await T.inputCheck(fsp, real); } catch (error) {
@@ -362,18 +400,19 @@ function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => n
     }
     let part = null;
     try {
-      const preset = TOOLS.presetFor(checked.kind, id);
+      const moving = checked.demuxer === 'gif';
+      const preset = TOOLS.presetFor(moving ? 'motion' : checked.kind, id);
       const name = posix.basename(real);
-      const command = preset && TOOLS.convertCommand(checked.demuxer, preset, TOOLS.extOf(name));
+      const command = preset && TOOLS.convertCommand(checked.demuxer, preset, size);
       if (!command) throw fail('ENOTSUP', 'Not for this kind of file');
       const dir = await P.resolveInto(fsp, live, P.toIpc(posix.dirname(real)));
       // Its length (ffprobe, in the sandbox too): the bar's end.
       let duration = null;
-      if (checked.kind !== 'image') {
+      if (checked.kind !== 'image' || moving) {
         const probe = await made.run(checked.handle.fd, T.tagsCommand(checked.demuxer), { timeoutMs: 10000, maxOutput: 64 * 1024 });
         if (probe.ok) duration = T.parseTags(probe.stdout).duration;
       }
-      const outName = TOOLS.convertedName(name, preset);
+      const outName = TOOLS.convertedName(name, preset, size);
       const out = await partFile(dir, outName);
       part = out.part;
       let said = '', result;
@@ -488,6 +527,16 @@ function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => n
       return { path: P.toIpc(asked), real: P.toIpc(real), writable: policy.mayWrite(real), count, truncated };
     },
 
+    /** The folder at `value` as plain text, for a program to start in. Throws ENOTDIR, or EINVAL for a name that isn't text. */
+    async folderAt(value) {
+      await current();
+      const { real } = await P.resolveRead(fsp, live, value);
+      if (!(await fsp.stat(P.fsPath(real))).isDirectory()) throw fail('ENOTDIR', 'Not a folder');
+      const text = P.textOf(real);
+      if (text === null) throw fail('EINVAL', 'Not a folder a program can be given');
+      return text;
+    },
+
     /**
      * Opens what's at `value`: { folder: path } for a folder (or a link to
      * one: the window goes there), else the file with its default app:
@@ -500,28 +549,6 @@ function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => n
       if (stat.isDirectory()) return { folder: P.toIpc(asked) };
       if (!opener) throw fail('ENOSYS', 'Opening files isn\u2019t available');
       return opener.open(real, stat);
-    },
-
-    /** Opens a terminal in the folder `value` (Konsole, or Alacritty): started detached, as an app. { ok }. */
-    async openTerminal(value) {
-      await current();
-      const { real } = await P.resolveRead(fsp, live, value);
-      const stat = await fsp.stat(P.fsPath(real));
-      if (!stat.isDirectory()) throw fail('ENOTDIR', 'Not a folder');
-      const terminal = findTerminal();
-      if (!terminal) throw fail('ENOAPP', 'No terminal found');
-      const cwd = P.textOf(real) || real;
-      const args = path.posix.basename(terminal) === 'konsole' ? ['--workdir', cwd] : ['--working-directory', cwd];
-      const env = { ...(appEnv || { PATH: '/usr/bin:/bin' }) };
-      let child;
-      try {
-        child = spawn(terminal, args, { cwd, env, detached: true, stdio: 'ignore' });
-      } catch {
-        throw fail('ESPAWN', 'Could not start the terminal');
-      }
-      child.on('error', () => {});
-      child.unref();
-      return { ok: true };
     },
 
     /**
@@ -590,7 +617,7 @@ function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => n
         }
         const after = await handle.stat();
         return { size: after.size, mtime: after.mtimeMs };
-      } finally { await handle.close(); }
+      } finally { folderSizes.invalidate(real); await handle.close(); }
     },
 
     /**
@@ -739,6 +766,11 @@ function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => n
       const { real } = await P.resolveRead(fsp, live, value);
       return opener.appsFor(real, await fsp.stat(P.fsPath(real)));
     },
+    /** Whether an image or a video at `value` opens in Files' viewer (files-open.cjs). */
+    async viewerFirst(value) {
+      await current();
+      return !opener || opener.viewerFirst((await P.resolveRead(fsp, live, value)).real);
+    },
     /** Opens `value` with the app `id` (one gio has for its type): { ok, type, why?, code? }. */
     async openWith(value, id) {
       await current();
@@ -808,32 +840,12 @@ function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => n
       thumbWaiters.delete(`${owner.key}\0${tab}`);
     },
 
-    /**
-     * Space on a folder: { items, files, folders, bytes, capped } walked
-     * without following a link, at most FOLDER_ENTRIES entries and FOLDER_MS.
-     */
-    async folderInfo(value) {
-      await current();
-      const { real } = await P.resolveRead(fsp, live, value);
-      const started = Date.now();
-      const out = { items: 0, files: 0, folders: 0, bytes: 0, capped: false };
-      const stack = [real];
-      let walked = 0, first = true;
-      while (stack.length) {
-        if (walked >= FOLDER_ENTRIES || Date.now() - started > FOLDER_MS) { out.capped = true; break; }
-        const dir = stack.pop();
-        let names = [];
-        try { names = await fsp.readdir(P.fsPath(dir), { encoding: 'buffer' }); } catch { continue; }
-        if (first) { out.items = names.length; first = false; }
-        for (const raw of names) {
-          if (++walked > FOLDER_ENTRIES) { out.capped = true; break; }
-          const full = posix.join(dir, P.fromBuffer(raw));
-          let stat;
-          try { stat = await fsp.lstat(P.fsPath(full)); } catch { continue; }
-          if (stat.isDirectory()) { out.folders++; stack.push(full); } else { out.files++; if (stat.isFile()) out.bytes += stat.size; }
-        }
-      }
-      return out;
+    /** Folder contents and apparent bytes, with the remaining host cache lifetime. */
+    async folderInfo(value, options = {}) { return folderSizes.info(value, options); },
+    controlFolderInfo(owner, id, priority) { return folderSizes.control(owner, id, priority); },
+    async stopFolderWorkers() {
+      folderSizes.stop();
+      await hints?.flush();
     },
 
     /**
@@ -855,10 +867,10 @@ function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => n
     },
 
     /** A song's cover as a PNG's bytes: the picture in it, else its folder's (cover.jpg and the like); null without one. */
-    async audioCover(owner, value) {
+    async audioCover(owner, value, { played = false } = {}) {
       await current();
       const { real } = await P.resolveRead(fsp, live, value);
-      return songRead('cover', owner, async signal => {
+      return songRead(played ? 'played' : 'cover', owner, async signal => {
         const pictureOf = async (file, audio) => {
           const checked = await T.inputCheck(fsp, file, { audio }).catch(() => null);
           if (!checked) return null;
@@ -915,6 +927,7 @@ function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => n
       const parent = await P.resolveInto(fsp, live, parentValue);
       const to = posix.join(parent, P.newName(nameValue));
       await fsp.mkdir(P.fsPath(to));
+      folderSizes.invalidate(to);
       const stat = await fsp.lstat(P.fsPath(to));
       journal.record(owner, { items: [{ kind: 'mkdir', to, id: P.identity(stat) }] });
       return P.toIpc(to);
@@ -927,6 +940,7 @@ function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => n
       const to = posix.join(parent, P.newName(nameValue));
       const handle = await fsp.open(P.fsPath(to), fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o644);
       await handle.close();
+      folderSizes.invalidate(to);
       journal.record(owner, { items: [{ kind: 'copy', to, id: P.identity(await fsp.lstat(P.fsPath(to))) }] });
       return P.toIpc(to);
     },
@@ -944,6 +958,7 @@ function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => n
       if (there && (P.identity(there) !== P.identity(stat) || !caseOnly)) throw fail('EEXIST', 'Something of that name is there');
       if (there) await fsp.rename(P.fsPath(target), P.fsPath(to));
       else await P.renameNoReplace(fsp, target, to, { folder: stat.isDirectory() });
+      folderSizes.invalidate(target); folderSizes.invalidate(to);
       journal.record(owner, { items: [{ kind: 'rename', from: target, to, id: P.identity(stat) }] });
       return P.toIpc(to);
     },
@@ -957,6 +972,7 @@ function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => n
         try {
           const { target, stat } = await changeable(value);
           const moved = await trash.trash(target, stat);
+          folderSizes.invalidate(target);
           done.push({ kind: 'trash', ...moved });
           results.push({ path: P.toIpc(target), ok: true });
         } catch (error) {
@@ -1002,6 +1018,7 @@ function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => n
           // the drive mustn't lead the folders made again somewhere else.
           if (from.top !== null && !P.isInside(original, await P.realOf(fsp, from.top))) throw fail('EACCES', 'Atmos Files doesn’t change things there');
           const { id } = await trash.restore(dir, name, original);
+          folderSizes.invalidate(original); folderSizes.invalidate(dir);
           done.push({ kind: 'restore', to: original, id });
           results.push({ ok: true, path: P.toIpc(original) });
         } catch (error) {
@@ -1033,6 +1050,7 @@ function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => n
           if (!found || !known.some(({ dir: trashDir }) => trashDir === dir)) throw fail('ENOENT', 'Not in the Trash');
           const expectId = typeof item.id === 'string' ? item.id : null;
           await trash.erase(dir, name, { expectId });
+          folderSizes.invalidate(dir);
           results.push({ ok: true });
         } catch (error) {
           results.push({ ok: false, code: error.code || 'EFAIL' });
@@ -1068,7 +1086,7 @@ function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => n
     async clean(owner, where, id) {
       await refresh();
       const { drive, mounts, dirs } = driveAt(where);
-      if (id === 'downloads') return clean.clearDownloads(drive, mounts);
+      if (id === 'downloads') { folderSizes.invalidate(); try { return await clean.clearDownloads(drive, mounts); } finally { folderSizes.invalidate(); } }
       if (id !== 'trash') throw fail('EINVAL', 'Not something to clear');
       const listed = await trash.list(dirs);
       if (!listed.length) return { failed: 0 };
@@ -1189,6 +1207,11 @@ function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => n
     async paste(owner, id, answers, onProgress) {
       const { results, journal: entry } = await transfers.run(owner, id, answers, onProgress);
       if (entry) journal.record(owner, entry);
+      if (results.length > 32) folderSizes.invalidate();
+      else for (const { from, to } of results) {
+        if (typeof from === 'string') folderSizes.invalidate(from);
+        if (typeof to === 'string') folderSizes.invalidate(to);
+      }
       return results.map(({ from, to, ok, code, partial }) => ({ from: P.toIpc(from), to: P.toIpc(to), ok, code: code || null, partial: !!partial }));
     },
     cancel: owner => transfers.cancel(owner),
@@ -1199,15 +1222,15 @@ function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => n
      * one undo entry for what was made. `onProgress({ index, count, fraction })` (fraction null when
      * its length isn't known). ENOTSUP for a file the preset isn't for.
      */
-    async convert(owner, values, id, onProgress = () => {}) {
-      if (!Array.isArray(values) || !values.length || values.length > MAX_TOOL_ITEMS || typeof id !== 'string') throw fail('EINVAL', 'Nothing to convert');
+    async convert(owner, values, id, size = null, onProgress = () => {}) {
+      if (!Array.isArray(values) || !values.length || values.length > MAX_TOOL_ITEMS || typeof id !== 'string' || (size !== null && typeof size !== 'string')) throw fail('EINVAL', 'Nothing to convert');
       await current();
       return withTool(owner, async signal => {
         const results = [], madeItems = [];
         for (const [index, value] of values.entries()) {
           if (signal.aborted) { results.push({ path: value, ok: false, code: 'ECANCELED' }); continue; }
           try {
-            const to = await convertOne(value, id, signal, fraction => onProgress({ index, count: values.length, fraction }));
+            const to = await convertOne(value, id, size, signal, fraction => onProgress({ index, count: values.length, fraction }));
             madeItems.push({ kind: 'copy', to, id: P.identity(await fsp.lstat(P.fsPath(to))) });
             results.push({ path: value, ok: true, to: P.toIpc(to) });
           } catch (error) {
@@ -1355,7 +1378,9 @@ function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => n
       const entry = journal.take(owner);
       if (!entry) return { nothing: true, undone: 0, failed: [] };
       await refresh();
+      folderSizes.invalidate();
       const { undone, failed } = await undoEntry(entry, undoOps);
+      folderSizes.invalidate();
       return { undone, failed: failed.map(({ path: where, code }) => ({ path: P.toIpc(where), code })) };
     },
     canUndo: owner => !!journal.peek(owner),
@@ -1378,7 +1403,31 @@ function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => n
       if (!mine) watches.set(owner.key, mine = new Map());
       mine.get(tab)?.close();
       if (!mine.has(tab) && mine.size >= MAX_WATCHES) throw fail('ELIMIT', 'Too many tabs');
-      mine.set(tab, watcher.watch(real, change => onChange(change.all ? change : { names: change.names.map(P.toIpc) })));
+      const handle = watcher.watch(real, change => {
+        if (change.all || change.names.length > 32) folderSizes.invalidate(real);
+        else for (const name of change.names) folderSizes.invalidate(posix.join(real, name));
+        onChange(change.all ? change : { names: change.names.map(P.toIpc) });
+      });
+      const changed = new Set();
+      let timer;
+      const listener = {
+        changed(where) {
+          if (where === real || !P.isInside(where, real)) return;
+          changed.add(where.slice(real === '/' ? 1 : real.length + 1).split('/')[0]);
+          timer ??= setTimeout(() => {
+            timer = null;
+            onChange({ names: [...changed].map(P.toIpc) });
+            changed.clear();
+          }, 180);
+        },
+        close() {
+          sizeListeners.delete(listener);
+          clearTimeout(timer);
+          handle.close();
+        },
+      };
+      if (workers) sizeListeners.add(listener);
+      mine.set(tab, listener);
     },
     unwatch(owner, tab) {
       watchAsks.delete(`${owner.key}\0${tab}`);
@@ -1449,6 +1498,7 @@ function createFilesHost({ fs, spawn, execFile = null, removableMounts = () => n
       return policy.guarded();
     },
     closeOwner(owner) {
+      folderSizes.closeOwner(owner);
       for (const handle of watches.get(owner.key)?.values() || []) handle.close();
       watches.delete(owner.key);
       for (const key of [...watchAsks.keys()]) if (key.startsWith(`${owner.key}\0`)) watchAsks.delete(key);

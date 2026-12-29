@@ -46,6 +46,13 @@ test('CSP allows only declared hosts and never other Atmos schemes', () => {
   assert.match(frames.frameCsp({ permissions: {}, libraryOrigins: ['atmos-ext://first-party'] }), /script-src 'self' atmos-ext:\/\/first-party/);
 });
 
+test('the connections header allows the declared hosts and libraries, and WebRTC only when declared (V6)', () => {
+  assert.equal(frames.frameConnections({ permissions: {} }), '(response-origin); redirects=allow; webrtc=block');
+  assert.equal(frames.frameConnections({ permissions: { network: ['api.example.com', '*.example.org'] }, libraryOrigins: ['atmos-ext://first-party'] }),
+    '(response-origin "atmos-ext://first-party/*" "https://*.example.org/*" "http://*.example.org/*" "https://api.example.com/*" "http://api.example.com/*"); redirects=allow; webrtc=block');
+  assert.equal(frames.frameConnections({ permissions: { network: ['*'], browser: ['webrtc'] } }), '(response-origin "*://*:*/*"); redirects=allow; webrtc=allow');
+});
+
 test('WebRTC: the guard comes first in a document, unless the extension declared "webrtc" (V6)', () => {
   const GUARD = '<script src="/__atmos/no-webrtc.js"></script>';
   const guarded = text => frames.guardDocument(Buffer.from(text, 'latin1')).toString('latin1');
@@ -120,6 +127,16 @@ test('settings show on the Appearance page, every extension\'s (Atmos Browser\'s
   assert.equal(category('full', { web: true }), 'Appearance', 'an older Atmos Browser\'s settings: on Appearance, not lost');
   assert.equal(category('sandboxed', { web: true }), 'Appearance');
   assert.equal(category('sandboxed', {}), 'Appearance');
+});
+
+test('which frames may be put to sleep: a boot frame only when it says so, a panel but not an app\'s', () => {
+  const files = ['panel.js', 'boot.js', 'settings.js'];
+  const sleeps = boot => Object.fromEntries(frames.describeContributions(entry('full', { manifest: { contributes: { panel: true, settings: true, boot } } }), files).map(item => [item.surface, item.sleeps]));
+  assert.deepEqual(sleeps(true), { panel: true, settings: true, boot: false });
+  assert.deepEqual(sleeps({ sleeps: 'yes' }), { panel: true, settings: true, boot: false });
+  assert.deepEqual(sleeps({ sleeps: true }), { panel: true, settings: true, boot: true });
+  assert.deepEqual(sleeps({ runsIn: 'window', sleeps: true }), { panel: false, settings: false, boot: false });
+  assert.deepEqual(sleeps({ runsIn: 'background' }), { panel: false, settings: false, boot: false });
 });
 
 test('boot keys are first-party; panel keys and drawers are ignored', () => {

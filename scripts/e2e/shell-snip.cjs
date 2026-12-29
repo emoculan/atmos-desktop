@@ -39,7 +39,18 @@ let current = 'starting';
 setTimeout(() => { console.log(JSON.stringify({ passed: 0, total: 1, checks: { [`finished (stalled at: ${current})`]: false } })); process.exit(3); }, 300000).unref();
 const waitFor = async (fn, test, tries = 60, every = 100) => { let value; for (let i = 0; i < tries; i++) { value = await fn().catch(error => ({ error: String(error.message) })); if (test(value)) return value; await sleep(every); } return value; };
 
-const { home, env } = isolatedEnv('atmos-shell-snip-');
+const { home, env, installRoot } = isolatedEnv('atmos-shell-snip-');
+// A session bus of this run's own, for other apps' notifications: never yours.
+fs.writeFileSync(path.join(home, 'bus.conf'), `<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig><type>session</type><listen>unix:path=${home}/bus</listen><policy context="default"><allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/></policy></busconfig>`);
+const address = `unix:path=${home}/bus`;
+const daemon = require('child_process').spawn('dbus-daemon', [`--config-file=${home}/bus.conf`, '--nofork'], { stdio: 'ignore' });
+process.on('exit', () => daemon.kill());
+// An extension that shows a notification when it's told to.
+const noter = path.join(installRoot, 'plugins', 'noter');
+fs.mkdirSync(noter, { recursive: true });
+fs.writeFileSync(path.join(noter, 'extension.json'), JSON.stringify({ apiVersion: 4, displayName: 'Noter', contributes: { panel: { label: 'Noter' } }, permissions: { browser: ['notifications'] } }));
+fs.writeFileSync(path.join(noter, 'panel.js'), "import atmos from 'atmos-sdk';\nwindow.__note = (title, body, silent) => atmos.notifications.show({ title, body, silent });\n");
 const runtime = path.join(home, 'run');
 const hyprDir = path.join(runtime, 'hypr', 'E2E');
 fs.mkdirSync(hyprDir, { recursive: true, mode: 0o700 });
@@ -69,7 +80,7 @@ const send = line => { for (const socket of hypr.sockets) socket.write(`${line}\
       executablePath: ELECTRON,
       args: [repo, `--extensions-root=${optionalExtensionsRoot()}`, '--no-sandbox', '--disable-gpu', '--ozone-platform=wayland'],
       cwd: repo,
-      env: { ...env, ATMOS_SESSION: '1', XDG_RUNTIME_DIR: runtime, WAYLAND_DISPLAY: display, HYPRLAND_INSTANCE_SIGNATURE: 'E2E' },
+      env: { ...env, ATMOS_SESSION: '1', XDG_RUNTIME_DIR: runtime, WAYLAND_DISPLAY: display, HYPRLAND_INSTANCE_SIGNATURE: 'E2E', DBUS_SESSION_BUS_ADDRESS: address },
     });
     for (const stream of [app.process().stdout, app.process().stderr]) stream.on('data', data => { logText += String(data); });
     const pid = await app.evaluate(() => process.pid);
@@ -83,7 +94,8 @@ const send = line => { for (const socket of hypr.sockets) socket.write(`${line}\
     // One snip at a time (a second while one is still copying is refused, as it should be): wait for each to end.
     const ended = () => (logText.match(/\[snip\] [a-z]+ over in/g) || []).length;
     const untilEnded = async count => { await waitFor(async () => ended(), value => value >= count, 100, 100); };
-    const placesOfSnip = from => hypr.evals.filter(item => item.at >= from && item.text.includes("'0xc9'") && item.text.includes('window.move')).map(item => {
+    const placesOfSnip = from => placesOf('0xc9', from);
+    const placesOf = (address, from) => hypr.evals.filter(item => item.at >= from && item.text.includes(`'${address}'`) && item.text.includes('window.move')).map(item => {
       const size = /resize\(\{ x = (\d+), y = (\d+)/.exec(item.text), at = /move\(\{ x = (-?\d+), y = (-?\d+)/.exec(item.text);
       return size && at ? { width: +size[1], height: +size[2], x: +at[1], y: +at[2], at: item.at } : null;
     }).filter(Boolean);
@@ -199,6 +211,94 @@ const send = line => { for (const socket of hypr.sockets) socket.write(`${line}\
     await waitFor(async () => placesOfSnip(from).at(-1), place => place?.y > 1728, 40, 50);
     check('snip (rev/screenshot, an older hyprland.lua): the pointer hidden here and waited for (~0.6 s), then the same overlay',
       !!hid && late && late.at - hid.at >= 550, { hidAt: hid?.at, shownAt: late?.at });
+
+    current = 'a notification on screen';
+    await sleep(400);
+    await page.evaluate(async () => {
+      const entry = (await window.atmosCore.listPlugins()).find(item => item.id === 'noter');
+      await window.atmosCore.approveExtension('plugin', 'noter', entry.fingerprint);
+      const registry = await import('atmos-core/core/panel-registry.js');
+      for (let i = 0; i < 50 && !registry.isWindowedPanel('noter'); i++) await new Promise(resolve => setTimeout(resolve, 100));
+      registry.activatePanelPlugin('noter');
+    });
+    const frame = await waitFor(async () => {
+      const found = app.windows().flatMap(w => (w.isClosed() ? [] : w.frames())).find(item => item.url().includes('plugin%3Anoter'));
+      return found && await found.evaluate(() => typeof window.__note === 'function') ? found : null;
+    }, found => !!found && !found.error, 80, 100);
+    const bar = await waitFor(async () => app.windows().find(w => !w.isClosed() && w.url().includes('surface=taskbar')) || null, Boolean, 80, 50);
+    await bar.setViewportSize({ width: 1536, height: 54 }).catch(() => {});
+    const box = () => bar.evaluate(() => {
+      const element = document.querySelector('#sidebar-footer [data-tray="notice"]');
+      if (!element || element.hidden) return null;
+      const said = name => element.querySelector(`.taskbar-slot-${name}`)?.textContent, rect = element.getBoundingClientRect();
+      return { text: said('text'), sub: said('sub'), all: element.textContent, dim: element.classList.contains('is-dim'), width: rect.width, side: element.parentElement.dataset.side, picture: element.querySelector('img')?.naturalWidth ?? null, moving: element.getAnimations().length };
+    });
+    const says = (text, more = () => true) => waitFor(box, now => now?.text === text && now.moving === 0 && more(now), 100, 100);
+    const windowsBefore = app.windows().length;
+    const note = (title, body = 'x', silent = false) => frame.evaluate(text => window.__note(...text), [title, body, silent]);
+    await note('Tea is ready', 'Two sugars');
+    const tea = await says('Tea is ready');
+    check('a notification: on the taskbar, at the right, its title and whose it is, never what it says; no window of its own',
+      tea?.sub === 'Noter' && tea.side === 'right' && !tea.dim && tea.width > 60 && !/sugars/.test(tea.all) && app.windows().length === windowsBefore, { tea, windows: [windowsBefore, app.windows().length] });
+    await bar.screenshot({ path: path.join(out, 'notification.png') }).catch(() => {});
+    const rests = await waitFor(box, now => now?.dim, 100, 100);
+    check('…its time up, it rests there, faint', rests?.text === 'Tea is ready' && rests.dim, rests);
+    await note('Milk');
+    const milk = await says('Milk');
+    check('…and the next takes its place at once', milk && !milk.dim, milk);
+    const at = await bar.evaluate(() => { const rect = document.querySelector('[data-tray="notice"]').getBoundingClientRect(); return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, middle: innerWidth / 2 }; });
+    await bar.mouse.move(at.x, at.y); await bar.mouse.down(); await bar.mouse.move(at.x - 60, at.y, { steps: 4 }); await bar.mouse.move(at.middle, at.y, { steps: 10 }); await bar.mouse.up();
+    const dragged = await waitFor(box, now => now?.side === 'centre', 40, 100);
+    await bar.click('[data-tray="notice"]', { button: 'right' });
+    const away = await waitFor(async () => (await box()) === null, Boolean, 60, 50);
+    await note('Eggs', 'Are you coming over tonight? I\'m making the good pasta, and there\'s far too much of it for one person to eat');
+    const eggs = await says('Eggs');
+    check('dragged to the middle, it\'s where the next one comes too; a right click sends it away', dragged?.side === 'centre' && away === true && eggs?.side === 'centre', { dragged, away, eggs });
+    await bar.click('[data-tray="notice"]');
+    const read = await waitFor(box, now => now?.sub.startsWith('Are you coming') && now.moving === 0, 40, 50);
+    await bar.screenshot({ path: path.join(out, 'notification-long.png') }).catch(() => {});
+    check('a click shows what it says, in its place, as wide as it needs', read?.text === 'Eggs' && read.sub.endsWith('…') && read.width > eggs.width * 3 && read.width <= 640, { read, eggs });
+    await page.evaluate(() => window.atmosCore.notifications.tryOne());
+    await bar.click('[data-tray="notice"]');
+    const tried = await says('Drag me anywhere');
+    check('a second click opens it and the next one comes; Settings\' Try it shows one', tried?.sub === 'Atmos', tried);
+    await bar.click('[data-tray="notice"]', { button: 'right' });
+
+    current = 'its sound';
+    await bar.evaluate(() => { window.__sounds = []; const Real = AudioContext; window.AudioContext = class extends Real { constructor() { super(); window.__sounds.push(this); } }; });
+    const sounds = () => bar.evaluate(() => window.__sounds.map(context => context.state));
+    const noteNow = async (title, silent = false) => { await note(title, 'x', silent); await says(title); await sleep(200); const made = (await sounds()).length; await bar.click('[data-tray="notice"]', { button: 'right' }); return made; };
+    await sleep(6000); // its share of notifications (notifications.cjs) back
+    const byDefault = { on: (await page.evaluate(() => window.atmosCore.notifications.state())).sound, made: await noteNow('Quiet') };
+    await page.evaluate(() => window.atmosCore.notifications.setSound(true));
+    const loud = await noteNow('Loud');
+    const letGo = await waitFor(sounds, list => list[0] === 'closed', 40, 100);
+    const asked = await noteNow('Hush', true);
+    check('no sound unless it\'s turned on; then one with each notification, the audio let go after, and none with a silent one',
+      byDefault.on === false && byDefault.made === 0 && loud === 1 && letGo[0] === 'closed' && asked === 1, { byDefault, loud, letGo, asked });
+
+    current = 'another app\'s notification';
+    if (fs.existsSync('/usr/bin/notify-send')) {
+      const { spawn } = require('child_process');
+      const sender = spawn('/usr/bin/notify-send', ['-a', 'Chat', '-i', path.join(repo, 'core/assets/atmos-mark-large.png'), '--wait', '--action=default=Open', 'Dinner?', 'At eight'], { env: { ...process.env, DBUS_SESSION_BUS_ADDRESS: address }, stdio: ['ignore', 'pipe', 'ignore'] });
+      let answer = '';
+      sender.stdout.on('data', chunk => { answer += chunk; });
+      const dinner = await says('Dinner?', now => now.picture > 0);
+      await bar.screenshot({ path: path.join(out, 'notification-app.png') }).catch(() => {});
+      await waitFor(box, now => now?.dim, 100, 100);
+      await bar.click('[data-tray="notice"]').catch(() => {});
+      const words = await waitFor(box, now => now?.sub === 'At eight' && !now.dim && now.moving === 0, 40, 50);
+      await bar.screenshot({ path: path.join(out, 'notification-read.png') }).catch(() => {});
+      await sleep(200);
+      const early = answer.trim();
+      await bar.click('[data-tray="notice"]').catch(() => {});
+      await waitFor(async () => sender.exitCode, code => code !== null, 40, 100);
+      check('another app\'s (org.freedesktop.Notifications): the same, with its picture; read with one click even once it rests, and its app told at the second', words?.sub === 'At eight' && early === '' && dinner?.sub === 'Chat' && dinner.picture > 0 && dinner.picture <= 64 && !/eight/.test(dinner.all) && answer.trim() === 'default', { dinner, words, early, answer, code: sender.exitCode });
+      sender.kill();
+      const sent = await app.evaluate(({ Notification }) => { new Notification({ title: 'From a page', body: 'x' }).show(); return Notification.isSupported(); });
+      const page2 = await says('From a page');
+      check('…and so does one Electron sends, as a website\'s are', sent && !!page2, { sent, page2 });
+    }
   } catch (error) {
     check(`finished (stalled at: ${current})`, false, error.stack || String(error));
   } finally {

@@ -32,25 +32,6 @@ test('never run: programs, launchers, scripts, executables of no known type, and
   assert.deepEqual(O.openable('application/pdf', file()), { open: true });
 });
 
-test('AppImages are packages handed to a registered installer, never executed as programs by Files', () => {
-  for (const type of ['application/vnd.appimage', 'application/x-iso9660-appimage', 'application/x-appimage']) {
-    assert.deepEqual(O.openable(type, file()), { open: true }, type);
-    assert.deepEqual(O.openable(type, file(), hierarchy), { open: true }, `${type} even under x-executable`);
-  }
-});
-
-test('Open with on an AppImage lists its registered installer', async () => {
-  const execFile = (cmd, args, options, done) => done(null, args[0] === 'info'
-    ? '  standard::content-type: application/vnd.appimage\n'
-    : 'Default application for “application/vnd.appimage”: cachyos-pi.desktop\nRegistered applications:\n\tcachyos-pi.desktop\n');
-  const entryFor = id => ({ id, name: 'CachyOS Package Installer', file: `/usr/share/applications/${id}` });
-  const opener = O.createOpener({ execFile, spawn: () => { throw new Error('never'); }, env: {}, entryFor, hierarchy: () => hierarchy });
-  assert.deepEqual(await opener.appsFor('/home/me/game.AppImage', file()), {
-    type: 'application/vnd.appimage',
-    apps: [{ id: 'cachyos-pi.desktop', name: 'CachyOS Package Installer', default: true }],
-  });
-});
-
 test('gio info and gio mime are parsed in English whatever the user\'s locale; launched apps keep theirs', async () => {
   const calls = [];
   const userEnv = { PATH: '/usr/bin', LANG: 'tr_TR.UTF-8', LC_MESSAGES: 'tr_TR.UTF-8' };
@@ -84,6 +65,44 @@ test('gio info and gio mime are parsed in English whatever the user\'s locale; l
   assert.equal(launched[1], 'launch');
   assert.equal(launched[2].LC_ALL, undefined);
   assert.equal(launched[2].LANG, 'tr_TR.UTF-8');
+});
+
+test('AppImages are packages handed to a registered installer, never executed as programs by Files', () => {
+  for (const type of ['application/vnd.appimage', 'application/x-iso9660-appimage', 'application/x-appimage']) {
+    assert.deepEqual(O.openable(type, file()), { open: true }, type);
+    assert.deepEqual(O.openable(type, file(), hierarchy), { open: true }, `${type} even under x-executable`);
+  }
+});
+
+test('Open with on an AppImage lists its registered installer', async () => {
+  const execFile = (cmd, args, options, done) => done(null, args[0] === 'info'
+    ? '  standard::content-type: application/vnd.appimage\n'
+    : 'Default application for “application/vnd.appimage”: cachyos-pi.desktop\nRegistered applications:\n\tcachyos-pi.desktop\n');
+  const entryFor = id => ({ id, name: 'CachyOS Package Installer', file: `/usr/share/applications/${id}` });
+  const launched = [];
+  const spawn = (cmd, args) => {
+    launched.push([cmd, ...args]);
+    const child = new EventEmitter();
+    child.unref = () => {};
+    setImmediate(() => child.emit('exit', 0));
+    return child;
+  };
+  const opener = O.createOpener({ execFile, spawn, env: {}, entryFor, hierarchy: () => hierarchy });
+  assert.deepEqual(await opener.appsFor('/home/me/game.AppImage', file()), {
+    type: 'application/vnd.appimage',
+    apps: [{ id: 'cachyos-pi.desktop', name: 'CachyOS Package Installer', default: true }],
+  });
+  assert.equal((await opener.open('/home/me/game.AppImage', file())).ok, true);
+  assert.deepEqual(launched, [[GIO, 'launch', entryFor('cachyos-pi.desktop').file, 'file:///home/me/game.AppImage']]);
+});
+
+test('an AppImage with no registered installer never runs or falls back to a generic handler', async () => {
+  const execFile = (cmd, args, options, done) => done(null, args[0] === 'info' ? '  standard::content-type: application/vnd.appimage\n' : 'No default applications for \u201capplication/vnd.appimage\u201d\n');
+  const spawn = test.mock.fn(() => { throw new Error('never'); });
+  const opener = O.createOpener({ execFile, spawn, env: {}, entryFor: () => null, hierarchy: () => hierarchy });
+  assert.deepEqual(await opener.open('/home/me/game.AppImage', file(0o755)), { ok: false, type: 'application/vnd.appimage', code: 'ENOAPP' });
+  assert.deepEqual(await opener.appsFor('/home/me/game.AppImage', file()), { type: 'application/vnd.appimage', apps: [] });
+  assert.equal(spawn.mock.callCount(), 0);
 });
 
 // shared-mime-info's files, as update-mime-database writes them (lines from /usr/share/mime).
@@ -258,6 +277,14 @@ test('Open with: the apps gio has for the type (those with a desktop file here),
   const launch = calls.find(call => call[0] === 'spawn');
   assert.deepEqual(launch.slice(1, 3), [GIO, ['launch', '/usr/share/applications/imv-dir.desktop', 'file:///home/me/p.png']]);
   assert.equal(launch[3].detached, true);
+});
+
+test('a picture opens in Files\' viewer when that\'s its default, or nothing is; another app set, there', async () => {
+  const first = app => O.createOpener({ spawn: null, env: {}, hierarchy: () => hierarchy, execFile: (cmd, args, options, done) => done(null, args[0] === 'info' ? '  standard::content-type: image/png\n'
+    : app ? `Default application for \u201cimage/png\u201d: ${app}\nRegistered applications:\n\timv.desktop\n` : 'No default applications for \u201cimage/png\u201d\n') }).viewerFirst('/home/me/p.png');
+  assert.equal(await first('atmos-viewer.desktop'), true);
+  assert.equal(await first(null), true);
+  assert.equal(await first('imv.desktop'), false);
 });
 
 test('open: Files\' own viewer as the type\'s app (it couldn\'t show it, and asks here): the next app, or none; never itself again', async () => {

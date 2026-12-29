@@ -123,6 +123,17 @@ player, a timer) belongs in `boot.js`.
 A panel's frame fills its window. A settings frame is as tall as its `<body>`,
 so don't give that `height: 100%` or position its content absolutely.
 
+### When it's out of sight
+
+A panel that has been hidden or minimised for 3 minutes with nothing going on
+is closed to save memory, and starts again when it's shown (SDK 1.29). Save
+what should still be there with `atmos.state`. It stays while it plays sound,
+and while you say so: `atmos.surface.setBusy('unsaved', true)`, then `false`.
+
+`boot.js` runs all the time. If yours only answers commands, calls, keys and
+news from your other frames, let it sleep too: `"boot": { "sleeps": true }`.
+It starts again for those, but its own timers stop while it sleeps.
+
 ### What a frame loads
 
 Frames load ES modules, stylesheets, fonts and images from your own folder.
@@ -303,6 +314,12 @@ To make a settings page look like Atmos's own:
 @import url("/__atmos/ui.css");
 ```
 
+Or, with no stylesheet of your own, from the script that builds the page:
+
+```js
+document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: '/__atmos/ui.css' }));
+```
+
 ```html
 <section class="atmos-section">
   <div class="atmos-row">
@@ -423,7 +440,8 @@ atmos.taskbar.set({ text: '4°', sub: 'Rain', title: 'Rain until six' });
   png, jpeg or webp, 96 KB at most.
 - A click opens its popup, else your panel. With neither, it does nothing. To
   take the click yourself (SDK 1.27), declare `"click": true` and say what it does
-  in boot.js: `atmos.taskbar.onClick(() => { … })`.
+  in boot.js: `atmos.taskbar.onClick(() => { … })`. The click is all yours then: a
+  popup declared beside it never opens.
 - The clock is an extension like yours (`plugins/clock`), so one of your own can
   replace it:
 
@@ -488,7 +506,7 @@ after a click or key:
 | `atmos.clipboard.writeText(text)` / `writeImage(png)` | Copies, just after a click or key | Nothing |
 | `atmos.shortcuts.list()` | Atmos's keyboard shortcuts, to show | Nothing |
 | `atmos.midi.onMessage(fn)` / `inputs()` / `onInputsChange(fn)` | What MIDI keyboards play | `"midi"` in `browser` |
-| `atmos.notifications.show({ title, body })` | Experimental. Resolves `false` in the Atmos session, which has no notifications yet | `"notifications"` in `browser` |
+| `atmos.notifications.show({ title, body, silent })` | Experimental. Shows `title` on the taskbar with your extension's name and icon (`body` once it's clicked, and a second click opens it), with a sound if the user turned that on (never with `silent: true`): clicking it calls `onClick`, or shows the extension's panel when it has no click listener. Resolves `true` once shown | `"notifications"` in `browser` |
 
 For sound, use an `<audio>` element. In `boot.js` it keeps playing whatever
 opens and closes.
@@ -589,6 +607,12 @@ access when it's approved.
 Only for what a frame can't do, such as running a program. An extension with a
 `main.cjs` has **full access**: it isn't sandboxed, and the approval says so
 first. Most extensions don't need one.
+
+To answer your frames it needs `"ipc": true`, in `extension.json`:
+
+```json
+"permissions": { "ipc": true }
+```
 
 ```js
 module.exports = async context => {
@@ -757,7 +781,7 @@ If the fake and the real Atmos disagree, that's a bug in Atmos.
 
 The SDK is MIT, so your extension can use any licence, closed and paid
 included. Atmos itself is GPL-3.0: code you copy from it, other than the SDK
-and the examples here, stays under that. See `LICENSE-EXCEPTION.md`.
+and the examples here, stays under that. See `EXTENSION-EXCEPTION.md`.
 
 ## 9. Checklist
 
@@ -780,6 +804,7 @@ use something new, ask for the Atmos that has it:
 
 | Atmos | SDK | New in it |
 |---|---|---|
+| 2.0.28 | 1.29 | Idle panels sleep; `atmos.surface.setBusy`, `"sleeps"` for `boot.js` |
 | 2.0.20 | 1.27 | Taskbar slots with popups, pictures and clicks; `atmos.nowPlaying` |
 | 2.0.15 | 1.24 | |
 

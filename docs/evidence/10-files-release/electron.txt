@@ -1,0 +1,13 @@
+PASS Turkish search, filter, Escape, terminal request in current folder
+PASS folder preview, selection total with conversion, two external images and viewer fallback
+Index off, isolated entry restored
+Mode sizes
+QA PASS sizes
+Mode large
+QA PASS large
+Mode batch
+QA sorted range 23 unmeasured 0
+QA 100 items exact 100 / 100 öğe seçildi · 552 B 552 B
+QA PASS batch
+Mode refresh
+QA PASS refresh

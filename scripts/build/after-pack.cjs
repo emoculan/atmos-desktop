@@ -67,7 +67,7 @@ function readBuiltIn(file = path.join(__dirname, '..', '..', 'core', 'built-in-e
  * package (removable, updatable). Needs the signing key:
  * ATMOS_SIGNING_KEY (file) and its passphrase (asked, or
  * ATMOS_SIGNING_PASSPHRASE). Resolves [{ kind, id, version }]. No build does this
- * now: scripts/e2e/first-run.cjs does, to try packages that come with Atmos.
+ * now: an end-to-end check does, to try packages that come with Atmos.
  */
 async function packOptionalExtensions(extensionsRoot, { privateKey = null, trustedKeys = null, builtIn = readBuiltIn() } = {}) {
   const { loadSigningKey, repo } = require('../extensions/signing-key.cjs');
@@ -139,6 +139,10 @@ function dropOptionalExtensions(extensionsRoot, builtIn = readBuiltIn()) {
 
 module.exports = async function afterPack(context) {
   const resources = path.join(context.appOutDir, 'resources');
+  const x64 = 1; // electron-builder's Arch.x64. Never compile for a cross-build.
+  if (process.platform === 'linux' && context.electronPlatformName === 'linux' && process.arch === 'x64' && context.arch === x64) {
+    require('./files-folder-scan.cjs').buildFolderScan(path.join(resources, 'app'), { optional: true });
+  }
   const extensionsRoot = path.join(resources, 'extensions');
   // No extension is in this repository (3 November 2026), so electron-builder has none to copy here: a build
   // with none is what's made. Atmos reads this folder, its integrity list included, whatever it holds.

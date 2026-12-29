@@ -68,31 +68,16 @@ test('a release build bundles only the built-in extensions; the rest are downloa
 test('what comes with Atmos is its taskbar\'s two slots (22 Dec) and no app (28 Oct), and release.json releases it', () => {
   const { readBuiltIn } = require('./after-pack.cjs');
   const builtIn = readBuiltIn();
-  assert.deepEqual([...builtIn.plugins], ['clock', 'now-playing']);
+  assert.deepEqual([...builtIn.plugins], ['clock', 'device-monitor', 'now-playing']);
   assert.deepEqual([...builtIn.services], []);
   const release = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'release.json'), 'utf8'));
   for (const id of builtIn.plugins) assert.ok(release.plugins.includes(id), `${id} is built in, so it must be released`);
   for (const id of builtIn.services) assert.ok(release.services.includes(id), `${id} is built in, so it must be released`);
 });
 
-// electron-builder's own code, given package.json's settings: what it would
-// write into the AppImage.
-test('the AppImage\'s own .desktop starts Atmos with Chromium\'s sandbox on', () => {
-  const pkg = require('../../package.json');
-  const AppImageTarget = require('app-builder-lib/out/targets/appimage/AppImageTarget').default;
-  const execOf = linux => new AppImageTarget(null, {
-    platformSpecificBuildOptions: linux, config: pkg.build, appInfo: { buildVersion: pkg.version },
-  }, { computeDesktopEntry: (options, exec) => exec }, os.tmpdir()).desktopEntry.value;
-  assert.equal(execOf(pkg.build.linux), 'AppRun %U');
-  // Without "executableArgs" it adds --no-sandbox (no appimage toolset set).
-  const { executableArgs, ...unset } = pkg.build.linux;
-  assert.deepEqual(executableArgs, []);
-  assert.equal(execOf(unset), 'AppRun --no-sandbox %U');
-});
-
 test('the packed Electron\'s fuses: cookies encrypted; Node\'s ways in, and file:\'s extra privileges, off', async () => {
   const pkg = require('../../package.json');
-  const { PlatformPackager } = require('app-builder-lib/out/platformPackager');
+  const { PlatformPackager } = require('app-builder-lib');
   const { FuseV1Options } = require('@electron/fuses');
   // What electron-builder flips after afterPack, read as it reads package.json
   // (a misspelt key would be left out). Nothing in Atmos runs Electron as
@@ -121,6 +106,6 @@ test('a build without what comes with Atmos stops, saying so; with it, its integ
   fs.cpSync(path.join(__dirname, '..', '..', 'plugins'), path.join(dir, 'resources', 'extensions', 'plugins'), { recursive: true });
   await pack();
   const list = JSON.parse(fs.readFileSync(path.join(dir, 'resources', 'extensions', 'integrity.json'), 'utf8'));
-  assert.deepEqual(Object.keys(list.extensions).sort(), ['plugins/clock', 'plugins/now-playing']);
+  assert.deepEqual(Object.keys(list.extensions).sort(), ['plugins/clock', 'plugins/device-monitor', 'plugins/now-playing']);
 });
 

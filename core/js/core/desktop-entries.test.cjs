@@ -63,6 +63,23 @@ test('the installed apps: by name, the user\'s first, ids from the path, names u
   }
 });
 
+test('a large icon is used when it is the only one, never before a smaller one, and past 1 MB not at all', () => {
+  const root = tempDir(path.join(os.tmpdir(), 'atmos-apps-icons-'));
+  const share = path.join(root, 'share'), pixmaps = path.join(root, 'pixmaps'), themed = path.join(share, 'icons', 'hicolor', '256x256', 'apps');
+  for (const dir of [path.join(share, 'applications'), pixmaps, themed]) fs.mkdirSync(dir, { recursive: true });
+  const png = size => Buffer.concat([PNG, Buffer.alloc(size - PNG.length)]);
+  for (const name of ['only', 'both', 'huge']) fs.writeFileSync(path.join(share, 'applications', `${name}.desktop`), `[Desktop Entry]\nType=Application\nName=${name}\nExec=/bin/true\nIcon=${name}\n`);
+  fs.writeFileSync(path.join(pixmaps, 'only.png'), png(440 * 1024));
+  fs.writeFileSync(path.join(themed, 'both.png'), png(440 * 1024));
+  fs.writeFileSync(path.join(pixmaps, 'both.png'), PNG);
+  fs.writeFileSync(path.join(pixmaps, 'huge.png'), png(1024 * 1024 + 1));
+  const apps = createAppCatalog({ env: { HOME: path.join(root, 'home'), XDG_DATA_DIRS: share, PATH: '' }, pixmapDirs: [pixmaps] }).list();
+  const icon = name => apps.find(app => app.id === `${name}.desktop`).icon;
+  assert.ok(icon('only').length > 440 * 1024);
+  assert.equal(icon('both'), `data:image/png;base64,${PNG.toString('base64')}`);
+  assert.ok(!icon('huge'));
+});
+
 test('icons: hicolor in the user\'s folder and the system\'s, as data: URLs; a missing one none', () => {
   const { catalog } = setup();
   const apps = Object.fromEntries(catalog.list().map(app => [app.id, app]));
@@ -169,4 +186,18 @@ test('execFor: an app\'s Exec as written (unescaped), whatever else it says; non
   assert.equal(catalog.execFor('huge.desktop'), null);
   assert.equal(catalog.execFor('no-exec.desktop'), null);
   assert.equal(catalog.execFor('../evil.desktop'), null);
+});
+
+test('the webcam test tools ffmpeg brings aren\'t listed, unless the user has their own file for one', () => {
+  const { catalog, sys2, user } = setup();
+  const text = '[Desktop Entry]\nType=Application\nName=Qt V4L2\nExec=qv4l2\n';
+  const later = new Date(Date.now() + 5000);
+  for (const id of ['qv4l2.desktop', 'qvidcap.desktop']) fs.writeFileSync(path.join(sys2, 'applications', id), text);
+  fs.utimesSync(path.join(sys2, 'applications'), later, later);
+  assert.equal(catalog.has('qv4l2.desktop'), false);
+  assert.equal(catalog.has('qvidcap.desktop'), false);
+  fs.writeFileSync(path.join(user, 'applications', 'qv4l2.desktop'), text);
+  fs.utimesSync(path.join(user, 'applications'), later, later);
+  assert.equal(catalog.has('qv4l2.desktop'), true);
+  assert.equal(catalog.has('qvidcap.desktop'), false);
 });

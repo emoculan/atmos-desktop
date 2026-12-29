@@ -17,6 +17,13 @@ RUNNER_SRC="$DATA_DIR/files-standalone.js"
 LOG_FILE="$DATA_DIR/update.log"
 LOCK_FILE="$DATA_DIR/update.lock"
 RELEASE_BASE="${ATMOS_FILES_RELEASE_BASE:-https://github.com/samsaraserenade/atmos-desktop/releases/download/desktop-latest}"
+FORK_CHANNEL=0
+KEYS_FILE="$DATA_DIR/trusted-keys.json"
+if [[ -f "$DATA_DIR/fork-channel" ]]; then
+  FORK_CHANNEL=1
+  KEYS_FILE="$DATA_DIR/fork-keys.json"
+  RELEASE_BASE="${ATMOS_FILES_RELEASE_BASE:-https://github.com/emoculan/atmos-desktop/releases/latest/download}"
+fi
 STAGE_DIR=""
 NEW_DIR=""
 TMP_LINK=""
@@ -30,7 +37,7 @@ usage() {
 Kullanım:
   atmos-files [klasör|file://URI]   Atmos Files penceresini açar (veya mevcut pencereye sekme ekler)
   atmos-files --select <dosya>      Dosyanın bulunduğu klasörü açıp o dosyayı seçer
-  atmos-files update [--notify]     İmzalı GitHub desktop-latest sürümünü SHA-256 ve aday testleriyle günceller
+  atmos-files update [--notify]     Seçili kanaldaki imzalı sürümü SHA-256 ve aday testleriyle günceller
   atmos-files rollback              Bir önceki yedek sürüme geri döner
   atmos-files status                Yüklü sürüm, zamanlayıcı ve varsayılan dosya yöneticisi durumu
   atmos-files uninstall             Atmos Files kurulumunu ve zamanlayıcıyı kaldırır
@@ -40,7 +47,7 @@ EOF
 notify_user() {
   local title="$1" body="$2"
   if command -v notify-send >/dev/null 2>&1; then
-    notify-send -a "Atmos Files" -i atmos-files "$title" "$body" >/dev/null 2>&1 || true
+    notify-send -a "Atmos Files" -i atmos-files -h string:desktop-entry:atmos-files "$title" "$body" >/dev/null 2>&1 || true
   fi
 }
 
@@ -257,7 +264,11 @@ update_locked() {
   fi
 
   local parsed
-  if ! parsed="$(node "$DATA_DIR/verify-release.cjs" "$index_file" "$DATA_DIR/trusted-keys.json" 2>&1)"; then
+  local -a channel_args=()
+  if (( FORK_CHANNEL )); then
+    channel_args=(--fork-current "$cur_ver")
+  fi
+  if ! parsed="$(node "$DATA_DIR/verify-release.cjs" "$index_file" "$KEYS_FILE" "${channel_args[@]}" 2>&1)"; then
     fail_update "release index doğrulanamadı: $(printf '%s\n' "$parsed" | head -n 1)"
   fi
   local new_ver file_name want_sha want_size
@@ -275,6 +286,10 @@ update_locked() {
   fi
 
   log_update "Güncelleme indiriliyor: $cur_ver -> $new_ver ($file_name)"
+  # Pin the asset to the signed version even if latest moves mid-download.
+  if (( FORK_CHANNEL )) && [[ -z "${ATMOS_FILES_RELEASE_BASE:-}" ]]; then
+    RELEASE_BASE="https://github.com/emoculan/atmos-desktop/releases/download/files-v${new_ver%%+*}"
+  fi
   local download="$STAGE_DIR/$file_name"
   if ! curl -fL --retry 3 --retry-delay 2 --max-time 600 --max-filesize "$want_size" -sS -o "$download" "$RELEASE_BASE/$file_name"; then
     fail_update "AppImage indirilemedi ($file_name)"
@@ -299,7 +314,12 @@ update_locked() {
   if ! (cd "$STAGE_DIR" && "./$file_name" --appimage-extract >/dev/null); then
     fail_update "AppImage çıkarılamadı ($file_name)"
   fi
-  if ! patch_extracted_tree "$STAGE_DIR/squashfs-root" "$new_ver"; then
+  if (( FORK_CHANNEL )); then
+    # The signed fork already contains the launcher and all fork changes.
+    local root="$STAGE_DIR/squashfs-root"
+    [[ -x "$root/resources/app/core/system/files/host/atmos-folder-scan" ]] || fail_update "klasör tarayıcısı eksik"
+    node "$DATA_DIR/verify-candidate.cjs" "$root" "$new_ver" || fail_update "fork adayı doğrulanamadı"
+  elif ! patch_extracted_tree "$STAGE_DIR/squashfs-root" "$new_ver"; then
     fail_update "yerel yamalar veya aday doğrulaması başarısız"
   fi
 
@@ -414,7 +434,7 @@ PY
   fi
 
   log_update "Güncellendi: Atmos Files $new_ver (imza, SHA-256 ve aday testleri doğrulandı)"
-  if [[ "$do_notify" -eq 1 ]]; then
+  if [[ "$do_notify" -eq 1 && "$new_ver" != "$cur_ver" ]]; then
     notify_user "Atmos Files güncellendi ($new_ver)" "Yeni sürüm doğrulandı ve bir sonraki açılış için hazır."
   fi
 }
@@ -514,6 +534,7 @@ PY
 }
 
 cmd_status() {
+  printf 'Güncelleme kaynağı  %s\n' "$RELEASE_BASE"
   local cur_ver="yok" mime timer_state
   [[ -f "$VERSION_FILE" ]] && cur_ver="$(tr -d '[:space:]' < "$VERSION_FILE")"
   mime="$(xdg-mime query default inode/directory 2>/dev/null || echo 'bilinmiyor')"

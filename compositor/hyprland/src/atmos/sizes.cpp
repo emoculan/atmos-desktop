@@ -1,5 +1,4 @@
-// A window drawn at another size than the window is (15 Nov 2026: "half of the window ... becomes glitched and
-// transparent": Sable's window 1832 × 1316, its picture 1092 × 1035 in the top left corner, the rest of the window its
+// A window drawn at another size than the window is (15 Nov 2026; Sable's window 1832 × 1316, its picture 1092 × 1035 in the top left corner, the rest of the window its
 // empty glass; it stayed so until the window was resized by hand).
 //
 // Hyprland tells a window its size once, as the size changes (CWindow::sendWindowSize: nothing is sent when the size
@@ -55,7 +54,8 @@ namespace {
     }
 
     void look() {
-        const auto dragged = g_layoutManager && g_layoutManager->dragController() ? g_layoutManager->dragController()->target() : nullptr;
+        const auto drag    = g_layoutManager ? g_layoutManager->dragController().get() : nullptr;
+        const auto dragged = drag ? drag->target() : nullptr;
         std::unordered_map<uintptr_t, SSeen> next;
         for (const auto& window : Desktop::windowState()->windows()) {
             if (!window || !validMapped(window) || window->isHidden() || window->backend().isX11())
@@ -68,7 +68,7 @@ namespace {
             if (std::abs(seen.size.x - size.x) > 0.5 || std::abs(seen.size.y - size.y) > 0.5)
                 seen = SSeen{.size = size};
             const auto got   = drawn(window);
-            const bool busy  = window->sizeAnimation()->isBeingAnimated() || (dragged && dragged == window->layoutTarget());
+            const bool busy  = window->sizeAnimation()->isBeingAnimated() || (dragged && (dragged == window->layoutTarget() || drag->resizing(window)));
             const bool wrong = got && !busy && (std::abs(got->x - size.x) > SLACK || std::abs(got->y - size.y) > SLACK);
             seen.wrong       = wrong ? seen.wrong + 1 : 0;
             if (seen.wrong >= 2 && seen.said < TIMES) {

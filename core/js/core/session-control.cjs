@@ -27,7 +27,7 @@ const CONTROL_COMMANDS = Object.freeze(['play-pause', 'next', 'previous', 'reloa
   'snip-ready', 'snip-window-ready', 'snip-screen-ready',
   // Alt+Tab (hyprland.lua): on, back, chosen (Alt up, Enter), let go (Esc);
   // the arrows, while it's open.
-  'switcher-next', 'switcher-previous', 'switcher-commit', 'switcher-cancel',
+  'switcher-next', 'switcher-previous', 'switcher-commit', 'switcher-cancel', 'switcher-close',
   // Alt+Tab's switcher opened to stay, nothing held (a mouse button of yours), or let go.
   'switcher-open',
   'switcher-left', 'switcher-right', 'switcher-up', 'switcher-down',
@@ -37,8 +37,12 @@ const CONTROL_COMMANDS = Object.freeze(['play-pause', 'next', 'previous', 'reloa
   'square',
   // Super+V (hyprland.lua): clipboard history (clipboard-history.cjs), opened or closed.
   'clipboard',
+  // Super+O (hyprland.lua): Order Windows (order-windows.cjs); again, back as they were.
+  'order',
   // Ctrl+Alt+Delete (hyprland.lua atmosLeave): the screen to lock, sleep, restart, shut down or log out.
-  'leave']);
+  'leave',
+  // Alt+F4 with no window left: the same, Shut down lit.
+  'leave-shutdown']);
 
 /** Where the pipe is: $XDG_RUNTIME_DIR/atmos/control, or /run/user/<uid>/atmos/control. */
 function controlPath(env = process.env, uid = process.getuid?.()) {
@@ -153,7 +157,7 @@ function listenForControl({ file, onCommand, mkfifo, warn = () => {} }) {
 
 /**
  * A file as it is now: { ino, mtimeMs, size }, or null when it isn't there.
- * The AppImage Atmos started from, stamped at start, tells whether a newer
+ * A file of Atmos's, stamped at start, tells whether a newer
  * one has been put in its place since (dev-install.sh, install.sh: a new
  * file, so a new inode), which rev/reload then starts instead.
  */

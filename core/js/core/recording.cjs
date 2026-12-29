@@ -20,8 +20,8 @@ const LIMITS = Object.freeze(['5', '10', '20', 'off']);
 const BITRATES = Object.freeze(['auto', '8', '12', '20', '30', '50']);
 const DEFAULTS = Object.freeze({ size: '1440', bitrate: 'auto', limit: '10' });
 const PROGRAM = '/usr/bin/atmos-record';
-// What to do when it isn't there: an Atmos updated by itself (the AppImage) on session files from before 2.0.10.
-const NOT_INSTALLED = 'The recorder comes with Atmos’s session files: run the README’s sudo pacman -U line once';
+// What to do when it isn't there: an Atmos on session files from before 2.0.10.
+const NOT_INSTALLED = 'The recorder comes with Atmos’s session files: run Atmos’s installer again';
 
 /** recording.conf's text as { size, bitrate, limit }; anything else in it, or missing, is the default. */
 function readRecordingConf(text) {
@@ -87,8 +87,8 @@ function createRecording({ file, run, program = PROGRAM, fsImpl = fs }) {
 
 /**
  * What's being recorded now, from atmos-record's run folder ($XDG_RUNTIME_DIR/atmos-record: pid, file, started):
- * { recording: true, started (ms), file, bytes } while its recorder runs, else { recording: false }. 7 Dec, the user:
- * "there needs to be an indicator of whether you're recording, i didnt know i was and it hit 11gb LOL" -- the
+ * { recording: true, started (ms), file, bytes } while its recorder runs, else { recording: false }. Said on the taskbar, so a recording can't run
+ * unnoticed -- the
  * taskbar shows this (taskbar-tray.js). `alive(pid)`: whether that process runs.
  */
 function readRecordingState(dir, { fsImpl = fs, alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } } } = {}) {

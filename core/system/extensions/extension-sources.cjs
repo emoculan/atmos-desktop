@@ -114,7 +114,7 @@ function createExtensionSources({ electron, coreDir, catalog: _catalog, trust: _
     return Number.isFinite(value) && value > 0 ? value : ACTIVATION_TIMEOUT_MS;
   }
 
-  // The AppImage carries Core and the system services built in; every other
+  // A build carries Core and the system services built in; every other
   // extension is a package. A release build downloads them from Atmos's own
   // source (core/extension-sources.json, the GitHub releases); a personal
   // build also carries its own as signed packages in
@@ -134,7 +134,7 @@ function createExtensionSources({ electron, coreDir, catalog: _catalog, trust: _
   const _BUILT_IN_SOURCES_FILE = path.join(coreDir, 'extension-sources.json');
 
   // The extensions Atmos itself ships with (core/built-in-extensions.json):
-  // Clock and Now Playing. A build carries them (scripts/build/after-pack.cjs), so they
+  // Clock, Device Monitor and Now Playing. A build carries them (scripts/build/after-pack.cjs), so they
   // are there from the first start, switched off
   // rather than removed, and the built-in panel is the one Atmos opens on. Only
   // Atmos's own copy counts: a sandboxed extension can't take the id.
@@ -175,7 +175,7 @@ function createExtensionSources({ electron, coreDir, catalog: _catalog, trust: _
     } catch { return []; }
   }
 
-  // Downloads from sources (indexes, packages, Atmos's own AppImage): Atmos's
+  // Downloads from sources (indexes, packages): Atmos's
   // own schemes bypassed, https kept through every redirect, bounded, and
   // stopped if they stall (source-fetch.cjs).
   const _sources = createSourceFetch({ net });

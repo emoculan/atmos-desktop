@@ -329,10 +329,12 @@ export function createExtensionBridge({ extension, surface, post, deps }) {
       if (subscriptions.has(name)) return;
       const unsubscribe = deps.events.on(fullEventName(name), payload => post({ topic: `event:${name}`, payload }));
       subscriptions.set(name, unsubscribe);
+      if (name === 'notificationClick') deps.notificationClickListening?.(true);
     },
     'events.unsubscribe': name => {
       subscriptions.get(name)?.();
       subscriptions.delete(name);
+      if (name === 'notificationClick') deps.notificationClickListening?.(false);
     },
 
     'appearance.get': () => deps.appearance(),
@@ -863,6 +865,15 @@ export function createExtensionBridge({ extension, surface, post, deps }) {
 
     // Notifications (no reply expected).
     'surface.resize': height => deps.resize?.(Math.max(0, Math.min(4000, Number(height) || 0))),
+    // A frame declares why it must stay awake (an open menu, a download,
+    // unsaved input), so the sleep policy never puts it to sleep meanwhile.
+    'frame.busy': (reason, busy) => {
+      if (typeof reason !== 'string' || !/^[a-z][a-z0-9-]{0,29}$/.test(reason)) {
+        throw new BridgeError('frame busy reason must be lowercase letters, digits or hyphens', 'TypeError');
+      }
+      if (typeof busy !== 'boolean') throw new BridgeError('frame busy flag must be true or false', 'TypeError');
+      deps.frameBusy?.(reason, busy);
+    },
     'ui.key': init => deps.dispatchKey?.(init),
     // Alt came up in the frame (a held switcher, Alt+`, switches).
     'ui.altup': () => deps.altUp?.(),
@@ -938,6 +949,7 @@ export function createExtensionBridge({ extension, surface, post, deps }) {
   function dispose() {
     if (disposed) return;
     disposed = true;
+    if (subscriptions.has('notificationClick')) deps.notificationClickListening?.(false);
     for (const unsubscribe of subscriptions.values()) unsubscribe();
     subscriptions.clear();
     for (const unsubscribe of mainListeners.values()) unsubscribe?.();

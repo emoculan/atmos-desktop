@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "keys": [
+    {
+      "id": "6319ad54220d913c",
+      "publisher": "emoculan/atmos-desktop",
+      "release": true,
+      "algorithm": "ed25519",
+      "publicKey": "MCowBQYDK2VwAyEAZaaBV97DWd++zzVSXeGkH19is8LrEIN609K8JSs8F+0="
+    }
+  ]
+}

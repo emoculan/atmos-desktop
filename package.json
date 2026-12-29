@@ -1,6 +1,6 @@
 {
   "name": "atmos",
-  "version": "2.0.24",
+  "version": "2.0.28",
   "description": "A desktop for Arch Linux.",
   "homepage": "https://atmos.you",
   "license": "GPL-3.0-only",
@@ -11,13 +11,13 @@
     "start": "node scripts/start.cjs",
     "test:core": "node --test \"core/**/*.test.cjs\"",
     "test:permissions": "node --test scripts/extensions/extension-permissions.test.cjs",
-    "test:build": "node --test scripts/build/terminal-pty.test.cjs scripts/build/after-pack.test.cjs scripts/extensions/pack-extensions.test.cjs scripts/build/electron-current.test.cjs scripts/release/publish-release.test.cjs scripts/release/release-guard.test.cjs scripts/tests/test-tls.test.cjs",
+    "test:build": "node --test scripts/build/terminal-pty.test.cjs scripts/build/after-pack.test.cjs scripts/extensions/pack-extensions.test.cjs scripts/build/electron-current.test.cjs scripts/release/publish-release.test.cjs scripts/release/release-guard.test.cjs scripts/release/ci-green.test.cjs scripts/tests/test-tls.test.cjs",
     "test:sdk": "node --test scripts/extensions/new-extension.test.cjs scripts/extensions/sdk-contract.test.mjs plugins/*/tests/*.test.mjs",
     "test:linux": "node --test linux/tests/*.test.cjs",
     "test:compositor": "make -s -C compositor/atmos-tests test",
     "test:all": "node scripts/tests/test-all.cjs",
     "new:extension": "node scripts/extensions/new-extension.cjs",
-    "build:linux": "electron-builder --linux AppImage --x64",
+    "build:linux": "electron-builder --linux dir --x64",
     "publish:prepare": "node scripts/release/publish-release.cjs",
     "keys:create": "node scripts/extensions/extension-keys.cjs create",
     "keys:show": "node scripts/extensions/extension-keys.cjs show",
@@ -30,7 +30,7 @@
     "asar": false,
     "afterPack": "scripts/build/after-pack.cjs",
     "linux": {
-      "target": "AppImage",
+      "target": "dir",
       "icon": "core/assets/icon-linux.png",
       "executableName": "atmos",
       "executableArgs": [],
@@ -38,9 +38,6 @@
       "synopsis": "A desktop for Arch Linux",
       "description": "Atmos: a desktop environment you extend.",
       "syncDesktopName": true
-    },
-    "appImage": {
-      "artifactName": "Atmos-${version}.${ext}"
     },
     "files": [
       "core/**/*",
@@ -90,7 +87,6 @@
     "playwright-core": "1.66.1"
   },
   "dependencies": {
-    "@ghostery/adblocker": "2.18.2",
     "node-pty": "1.1.0"
   },
   "allowScripts": {
