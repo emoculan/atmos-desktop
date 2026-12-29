@@ -31,6 +31,9 @@ veya zamanlanmış çalışmalardan hiçbiri tamamlanmazsa uyarı verir. Eşik s
 `ATMOS_WATCH_WORKFLOW_MAX_AGE_SEC` ile ayarlanabilir. Elle çalıştırma
 zamanlayıcının gecikmesini gizlemez. Başarısız sonuç ve botun açık durdurma
 kaydı için süre beklenmez. Uyarıda ilgili GitHub bağlantısı bulunur.
+Botun durdurma kaydı kapatıldığında, kayıtta bağlantısı verilen ve kapanıştan
+önce tamamlanmış başarısız çalışma tekrar bildirilmez. Aynı çalışmanın yeni
+denemesi, başka bir hata ve zamanlayıcının gecikmesi ayrıca değerlendirilir.
 Bilgisayar kapalıyken kontrol yapılamaz; izleyici açılıştan sonraki turda
 güncel durumu kontrol eder. Bu kontrol GitHub'da iş başlatmaz.
 

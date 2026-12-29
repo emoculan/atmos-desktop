@@ -661,16 +661,22 @@ function checkWorkflow(errors) {
     return message;
   };
   try {
-    const issues = ghApi(`repos/${repo}/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100`,
+    const issues = ghApi(`repos/${repo}/issues?state=all&creator=github-actions%5Bbot%5D&per_page=100`,
       { paginate: true, slurp: true });
-    const stop = issues.find(i => !i.pull_request && i.user?.login === 'github-actions[bot]' &&
+    const stops = issues.filter(i => !i.pull_request && i.user?.login === 'github-actions[bot]' &&
       i.body?.startsWith('<!-- atmos-files-pipeline-stop -->'));
+    const stop = stops.find(i => i.state === 'open');
     if (stop) return problem(`Senkronizasyon ve yayın duraklatıldı: ${url}/issues/${stop.number}`);
     const { workflow_runs: runs } = ghApi(`repos/${repo}/${workflow}/runs?branch=atmos-files&per_page=100`);
     const scheduled = runs.find(r => r.event === 'schedule');
     const completed = runs.find(r => r.status === 'completed');
+    let acknowledged = false;
     if (completed && completed.conclusion !== 'success') {
-      return problem(`Son çalışma başarısız (${completed.conclusion}): ${url}/actions/runs/${completed.id}`);
+      const runUrl = `${url}/actions/runs/${completed.id}`;
+      // Closing the matching stop covers this attempt only. A rerun may reuse the ID.
+      acknowledged = stops.some(i => i.state === 'closed' && i.body.includes(`](${runUrl})`) &&
+        Date.parse(i.closed_at) >= Date.parse(completed.updated_at));
+      if (!acknowledged) return problem(`Son çalışma başarısız (${completed.conclusion}): ${runUrl}`);
     }
     const cutoff = Date.now() - CONFIG.workflowMaxAgeMs;
     if (!(Date.parse(scheduled?.created_at) >= cutoff)) {
@@ -680,6 +686,7 @@ function checkWorkflow(errors) {
     if (!(Date.parse(finished?.updated_at || finished?.created_at) >= cutoff)) {
       return problem(`Yakın zamanda tamamlanan zamanlanmış çalışma yok: ${url}/${workflow}`);
     }
+    if (acknowledged) return `#${completed.id} hatası incelendi; sonraki sonuç bekleniyor.`;
     return `Son zamanlanmış çalışma: ${localTime(scheduled.created_at)} (${scheduled.conclusion || scheduled.status})`;
   } catch (error) {
     return problem(`Durum alınamadı: ${clean(error.message, 250)}`);
