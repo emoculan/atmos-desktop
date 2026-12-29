@@ -10,6 +10,51 @@ const load = () => import(pathToFileURL(path.join(__dirname, 'model.js')).href);
 const odd = { bytes: Buffer.from('/home/me/f\xff', 'latin1').toString('base64'), text: '/home/me/f�' };
 const entry = (name, more = {}) => ({ name, kind: 'file', size: 0, mtime: 0, hidden: name.startsWith?.('.') ?? false, ...more });
 
+test('selection totals reuse the preview measurement and skip folder links', async () => {
+  const M = await load();
+  const { createFolderSizes } = await import('./folder-sizes.js');
+  const folder = name => entry(name, { kind: 'folder' });
+  const first = folder('a');
+  const calls = [];
+  const queue = createFolderSizes({ changed() {}, read: async name => {
+    calls.push(name);
+    return { bytes: { a: 123, empty: 0, b: 234 }[name] };
+  } });
+  const spec = item => ({ item, path: item.name, valid: () => true });
+  await queue.info(spec(first));
+  assert.equal(M.folderRows(first).find(([label]) => label === 'Size')[1], '123 B');
+  const items = [first, entry('file', { size: 99 }), folder('empty'), folder('b'),
+    entry('link', { kind: 'link', target: 'folder' })];
+  queue.want(items.map(spec));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(M.sizeLabel(items), '456 B');
+  assert.deepEqual(calls, ['a', 'empty', 'b']);
+  assert.equal(M.sizeLabel([items[2]]), '0 B');
+});
+
+test('partial selections say at least; a changed selection stops queued walks', async () => {
+  const M = await load();
+  const { createFolderSizes } = await import('./folder-sizes.js');
+  const a = entry('a', { kind: 'folder' }), b = entry('b', { kind: 'folder' });
+  const calls = [];
+  const queue = createFolderSizes({ changed() {}, read: async name => {
+    calls.push(name);
+    if (name === 'b') throw new Error('unreadable');
+    return { bytes: 123, capped: true };
+  } });
+  const spec = item => ({ item, path: item.name, valid: () => true });
+  const file = entry('file', { size: 99 });
+  queue.want([spec(a), spec(b)]);
+  queue.want([]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(M.sizeLabel([file]), '99 B');
+  assert.deepEqual(calls, ['a']);
+  assert.equal(b.folderPending, false);
+  assert.equal(M.sizeLabel([a, file]), 'At least 222 B (incomplete)');
+  await queue.info(spec(b));
+  assert.equal(M.sizeLabel([b, file]), 'At least 99 B (incomplete)');
+});
+
 test('a song\'s time: minutes and seconds, hours when it has them', async () => {
   const M = await load();
   assert.deepEqual([0, 7.9, 65, 599, 3723, NaN, -3].map(M.clockOf), ['0:00', '0:07', '1:05', '9:59', '1:02:03', '0:00', '0:00']);

@@ -483,6 +483,22 @@ test('thumbnails: no sandbox here (another architecture, no bwrap): none made, n
   assert.equal(fs.existsSync(failDir) ? fs.readdirSync(failDir).length : 0, 0, 'no failure marker: tried again when it can');
 });
 
+test('an unreadable subfolder makes the measured bytes a lower bound', async () => {
+  const { home, host } = setup({ files: { ...fs, promises: { ...fs.promises,
+    async opendir(dir, options) {
+      if (String(dir).endsWith('/private')) throw new Error('unreadable');
+      return fs.promises.opendir(dir, options);
+    },
+  } } });
+  const dir = path.join(home, 'Documents');
+  fs.mkdirSync(path.join(dir, 'private'));
+  fs.writeFileSync(path.join(dir, 'private', 'hidden'), 'missing');
+  fs.writeFileSync(path.join(dir, 'visible'), 'abc');
+  const info = await host.folderInfo(dir);
+  assert.equal(info.bytes, 3);
+  assert.equal(info.unreadable, 1);
+});
+
 test('Space on a folder: items, files, folders and bytes, links not followed; capped at 20,000 entries', async () => {
   const { home, host } = setup();
   const dir = path.join(home, 'Documents', 'project');

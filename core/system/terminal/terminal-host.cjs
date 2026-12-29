@@ -20,6 +20,7 @@
 
 const fsp = require('fs').promises;
 const { posix } = require('path');
+const { cleanStart } = require('../clean-start.cjs');
 
 const MAX_LOCATE = 16;          // paths looked for in one go (terminal-model.js linksIn)
 const MAX_PATH = 4096;
@@ -33,28 +34,17 @@ const MAX_ROWS = 500;
 const HIGH_WATER = 1024 * 1024;   // characters sent and not yet drawn: the pty paused past this…
 const LOW_WATER = 256 * 1024;     // …and on again under this
 
-// The AppImage's own: its runtime (APPDIR…), Electron's, and the session's
-// for Atmos. A shell started with them would run programs as if inside the
-// AppImage, or Atmos instead of a new one.
-const DROPPED = /^(APPDIR|APPIMAGE|ARGV0|OWD|ATMOS_SESSION|ELECTRON_.*|CHROME_.*|ORIGINAL_XDG_CURRENT_DESKTOP)$/;
-// Lists the AppImage's AppRun put its own folder at the front of.
-const PATH_LISTS = Object.freeze(['PATH', 'LD_LIBRARY_PATH', 'XDG_DATA_DIRS', 'GSETTINGS_SCHEMA_DIR']);
+// Electron's own, and the session's for Atmos: a shell started with them would run programs as if they were Atmos's.
+const DROPPED = /^(ATMOS_SESSION|ELECTRON_.*|CHROME_.*|ORIGINAL_XDG_CURRENT_DESKTOP)$/;
 
 /**
- * The environment a shell starts with: Atmos's, less what's the AppImage's
- * (its folder taken out of PATH and the others; a list left empty, gone),
+ * The environment a shell starts with: Atmos's, less what's its alone,
  * and the terminal's own TERM, COLORTERM, TERM_PROGRAM.
  */
 function terminalEnv(env, { version = '' } = {}) {
-  const appDir = env.APPDIR || null;
   const out = {};
   for (const [key, value] of Object.entries(env)) {
     if (DROPPED.test(key) || typeof value !== 'string') continue;
-    if (appDir && PATH_LISTS.includes(key)) {
-      const kept = value.split(':').filter(entry => entry && entry !== appDir && !entry.startsWith(`${appDir}/`));
-      if (kept.length) out[key] = kept.join(':');
-      continue;
-    }
     out[key] = value;
   }
   out.TERM = 'xterm-256color';
@@ -146,8 +136,8 @@ function createTerminalHost({
     open(owner, { cols, rows, typed = null, folder = null } = {}) {
       if (sessions.size >= MAX_SESSIONS) throw new Error(`At most ${MAX_SESSIONS} terminals at once`);
       const id = next++;
-      // A login shell (-l), as a console's: your profile, your PATH.
-      const pty = spawn(shell, ['-l'], { name: 'xterm-256color', cols: size(cols, MAX_COLS, 80), rows: size(rows, MAX_ROWS, 24), cwd: folder || cwd, env });
+      // A login shell (-l), as a console's: your profile, your PATH. Only its terminal open (clean-start.cjs).
+      const pty = spawn(...cleanStart(shell, ['-l']), { name: 'xterm-256color', cols: size(cols, MAX_COLS, 80), rows: size(rows, MAX_ROWS, 24), cwd: folder || cwd, env });
       const session = { owner, pty, pending: '', timer: null, unacked: 0, paused: false, typedAt: 0 };
       sessions.set(id, session);
       if (typeof typed === 'string' && typed && !/[\r\n]/.test(typed)) pty.write(`${typed}\r`);

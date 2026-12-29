@@ -1772,7 +1772,7 @@ print('compositor:' .. table.concat(told, ' ') .. '|' .. (#recorded.execs - befo
 local function bound(keys) for _, b in ipairs(recorded.binds) do if b.keys == keys then return b end end end
 told = {}
 local locked = {}
-for _, keys in ipairs({ 'SUPER + V', 'XF86AudioPlay', 'XF86AudioPause', 'XF86AudioNext', 'XF86AudioPrev' }) do
+for _, keys in ipairs({ 'SUPER + V', 'SUPER + O', 'XF86AudioPlay', 'XF86AudioPause', 'XF86AudioNext', 'XF86AudioPrev' }) do
   local b = bound(keys)
   b.action()
   if b.options.locked then table.insert(locked, keys) end
@@ -1793,8 +1793,8 @@ print('failed:' .. tostring(recorded.execs[#recorded.execs]))
   assert.equal(result.status, 0, result.stderr);
   const lines = Object.fromEntries(result.stdout.trim().split('\n').filter(line => line.includes(':')).map(line => [line.slice(0, line.indexOf(':')), line.slice(line.indexOf(':') + 1)]));
   assert.equal(lines.compositor, 'switcher-next launcher|0', 'through the compositor: no process started');
-  assert.equal(lines.keys, 'clipboard play-pause play-pause next previous|0|XF86AudioPlay XF86AudioPause XF86AudioNext XF86AudioPrev',
-    'Super+V and the media keys through it too, the media keys still on the lock screen');
+  assert.equal(lines.keys, 'clipboard order play-pause play-pause next previous|0|XF86AudioPlay XF86AudioPause XF86AudioNext XF86AudioPrev',
+    'Super+V, Super+O and the media keys through it too, the media keys still on the lock screen');
   assert.equal(lines['keys refused'], '/usr/bin/atmos-control clipboard', 'refused: atmos-control, as before');
   assert.equal(lines.refused, '/usr/bin/atmos-control switcher-commit', 'the compositor couldn\'t write it: atmos-control');
   assert.equal(lines.failed, '/usr/bin/atmos-control launcher', 'an error in it: atmos-control');
@@ -1958,6 +1958,15 @@ drag(files, -290, -250); say('corner', files)
 drag(foot, 3072 - 803 - 50 - 1500, 1674 - 607 - 20 - 300); say('far corner', foot)
 put(files, 60, 60, 2960, 1580); drag(files, -10, -10); say('all sides', files)
 put(files, 300, 300, 640, 640); drag(files, 100, 100); print('between:' .. files.at.x % 64 .. ',' .. files.at.y % 64)
+-- Clicked anywhere while it's still gliding there: it's put there at once, not left on the way.
+put(files, 300, 300, 640, 640); ticks(1); atmosSnap.press()
+atmosSnap.began(files.address, 350, 310, 300, 300, 640, 640)
+ticks(1); files.at = { x = 400, y = 400 }; ticks(1)
+atmosSnap.release(); atmosSnap.ended(450, 410)
+atmosGrid.tick(); table.remove(timers, 1)(); table.remove(timers, 1)()
+print('on the way:' .. tostring(files.at.x % 64 ~= 32))
+atmosSnap.press(); ticks(1); atmosSnap.release(); ticks(3)
+print('clicked meanwhile:' .. files.at.x % 64 .. ',' .. files.at.y % 64)
 atmosGrid.off = { x = 0, y = 0 }; put(files, 300, 300, 1504, 640); put(foot, 1500, 1900, 800, 600)
 drag(files, -280, -280); say('left', files)
 local other = window({ address = '0xb3', class = 'atmos', title = 'Browser', at = { x = 1700, y = 200 }, size = { x = 1300, y = 1200 } })
@@ -2020,6 +2029,8 @@ put(files, 16, 16, 400, 1640); put(foot, 432, 46, 2624, 1610); lock(5, 5); say('
   assert.equal(lines.corner, '32,32 640x640', 'half a step from both edges');
   assert.equal(lines['far corner'], `${3040 - 803},${1644 - 607} 803x607`, 'an app from the right and the taskbar, its size its own');
   assert.equal(lines['all sides'], '32,32 2960x1580', 'near all of them: a gap from the left and top');
+  assert.equal(lines['on the way'], 'true');
+  assert.equal(lines['clicked meanwhile'], lines.between, 'a click during the glide doesn\'t leave it off the lines');
   assert.equal(lines.between, '32,32', 'further in: lines that agree with the gaps');
   assert.equal(lines.left, '32,32 1504x640');
   assert.equal(lines.right, '1740,32 1300x1200', 'its right a gap from the screen');

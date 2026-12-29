@@ -1198,8 +1198,7 @@ function atmosGrid.go(window, x, y)
     local glide, passed = {}, 0
     local function turn()
         if atmosGrid.glide ~= glide then return end
-        -- Taken hold of again, or gone: left there.
-        if atmosSnap.pressed or not windowByAddress(window.address) then atmosGrid.glide = nil return end
+        if not windowByAddress(window.address) then atmosGrid.glide = nil return end
         passed = passed + GLIDE_STEP
         local left = 1 - math.min(1, passed / GLIDE_MS)
         local eased = 1 - left * left * left
@@ -1207,6 +1206,11 @@ function atmosGrid.go(window, x, y)
         if left <= 0 then atmosGrid.glide = nil return end
         local ok, timer = pcall(make, turn, { timeout = GLIDE_STEP, type = "oneshot" })
         if ok then glide.timer = timer else put(x, y) atmosGrid.glide = nil end
+    end
+    -- The button down again meanwhile, wherever: there at once, never left on the way (atmosGrid.press).
+    function glide.finish()
+        atmosGrid.glide = nil
+        if windowByAddress(window.address) then put(x, y) end
     end
     atmosGrid.glide = glide
     turn()
@@ -1282,6 +1286,7 @@ function atmosGrid.line(line, others)
 end
 -- The button going down (atmosSnap.press): where each window stands, to know what moved once it's let go.
 function atmosGrid.press()
+    if atmosGrid.glide then atmosGrid.glide.finish() end
     if atmosGrid.size <= 0 or atmosGrid.held then return end
     local rest = {}
     for _, window in ipairs(windowsNow()) do
@@ -2157,6 +2162,8 @@ hl.bind("SUPER + L", hl.dsp.exec_cmd("/usr/bin/atmos-lock"))
 -- the compositor (atmosTell), as the switcher's keys are: atmos-control only
 -- where it couldn't (18 Nov: three processes a press until then).
 hl.bind("SUPER + V", function() atmosTell("clipboard") end)
+-- Order Windows (atmosOrder); again, back as they were.
+hl.bind("SUPER + O", function() atmosTell("order") end)
 -- The volume keys (PipeWire's wpctl, up to 100%), on the lock screen too and
 -- held down; Atmos shows the volume on its taskbar (taskbar-tray.js).
 local VOLUME = "/usr/bin/wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ "

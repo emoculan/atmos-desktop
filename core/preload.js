@@ -167,6 +167,8 @@ contextBridge.exposeInMainWorld('atmosCore', {
       ipcRenderer.on('panel-window:chrome', listener);
       return () => ipcRenderer.removeListener('panel-window:chrome', listener);
     },
+    // Minimised (true), or back.
+    onAway: callback => { ipcRenderer.on('panel-window:away', (_event, away) => callback(away === true)); },
     onNewTab: callback => {
       const listener = () => callback();
       ipcRenderer.on('panel-window:new-tab', listener);
@@ -182,7 +184,6 @@ contextBridge.exposeInMainWorld('atmosCore', {
   openAgain: () => ipcRenderer.invoke('session:open-again'),
   // An update waiting for a log-out: the rules Hyprland runs aren't this Atmos's (hyprland-lua-check.cjs). Why, or null.
   updatePending: () => ipcRenderer.invoke('session:update-pending'),
-  installPackage: () => ipcRenderer.invoke('session:install-package'),
   // The command bar's window (js/shell/bar.js): away once a flash has been shown.
   commandBarWindow: {
     hide: () => ipcRenderer.invoke('bar:hide'),
@@ -305,6 +306,8 @@ contextBridge.exposeInMainWorld('atmosCore', {
     // A shell window as it starts: what the desktop last said.
     state: () => ipcRenderer.invoke('shell:state'),
   },
+  /** Whether this page plays sound, as it changes: its frames aren't put to sleep then. */
+  onSound: fn => { ipcRenderer.on('page:sound', (_event, on) => fn(on === true)); },
   // The shell's taskbar window: the pointer at its edge (auto-hide), a popover's height; your order of
   // the apps (taskbar-apps.cjs: by their keys, 'panel:<id>' or 'class:<class>').
   taskbar: {
@@ -780,12 +783,7 @@ contextBridge.exposeInMainWorld('atmosCore', {
     takeDataCleanup: ()                    => ipcRenderer.invoke('extensions:take-data-cleanup'),
     frameFailed:   (kind, id, reason)      => ipcRenderer.invoke('extensions:frame-failed', kind, id, reason),
     upgradeDownloaded: ()                  => ipcRenderer.invoke('extensions:upgrade-is-downloaded'),
-    openAtmosDownload: ()                  => ipcRenderer.invoke('extensions:open-atmos-download'),
-    // Atmos updating itself: download (automatic updates off), install now
-    // (Atmos quits and starts again), and the setting.
-    downloadAtmosUpdate: ()                => ipcRenderer.invoke('extensions:atmos-update-download'),
-    installAtmosUpdate: ()                 => ipcRenderer.invoke('extensions:atmos-update-install'),
-    setAtmosAutoUpdate: on                 => ipcRenderer.invoke('extensions:atmos-update-auto', on === true),
+    updateAtmos: ()                        => ipcRenderer.invoke('extensions:update-atmos'),
     // Atmos asks for Settings → Extensions (a reminder about an update was clicked).
     onShowManager: callback => {
       const listener = () => callback();
