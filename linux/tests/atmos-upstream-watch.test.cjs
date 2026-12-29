@@ -328,6 +328,30 @@ printf '%s\\n' "$*" >> "${systemctlLog}"
   }
 });
 
+test('a Files commit syncs silently without a package; a changed conflict still alerts', () => {
+  const world = makeWorld();
+  try {
+    assert.strictEqual(runWatch(world).status, 0);
+    fs.mkdirSync(path.join(world.seed, 'core/system/files/host'), { recursive: true });
+    const sha = addUpstreamCommit(world, 'core/system/files/host/files-sandbox.cjs', 'change\n', 'Files change');
+    assert.strictEqual(runWatch(world).status, 0);
+    assert.strictEqual(remoteSha(world.origin, 'desktop'), sha);
+    assert.match(summary(world), /Files change/);
+    assert.deepEqual(systemctlCalls(world), []);
+    assert.deepEqual(notifications(world), []);
+
+    addUpstreamCommit(world, 'shared.txt', 'dev-change\n', 'Resolve conflict');
+    assert.strictEqual(runWatch(world).status, 0);
+    const notes = notifications(world);
+    assert.strictEqual(notes.length, 1);
+    assert.ok(notes[0].includes('string:desktop-entry:atmos-files'));
+    assert.match(notes[0].join('\n'), /Çatışma kalktı/);
+    assert.doesNotMatch(notes[0].join('\n'), /commit|senkron edildi/);
+  } finally {
+    fs.rmSync(world.dir, { recursive: true, force: true });
+  }
+});
+
 test('baseline syncs fast-forward, detects conflict, suppresses repeats and triggers update only after baseline', () => {
   const world = makeWorld();
   try {
@@ -422,9 +446,8 @@ test('baseline syncs fast-forward, detects conflict, suppresses repeats and trig
     assert.strictEqual(remoteSha(world.origin, 'desktop'), nextUpstreamSha, 'new upstream commit synced');
     assert.strictEqual(remoteSha(world.origin, 'feat/atmos-files'), world.devSha, 'dev branch still untouched');
     assert.deepEqual(systemctlCalls(world), [['--user', '--no-block', 'start', 'atmos-files-update.service']]);
-    const notes = notifications(world);
-    assert.strictEqual(notes.length, 1, 'one digest notification');
-    const digest = notes[0].join('\n');
+    assert.deepEqual(notifications(world), [], 'only the updater can announce a verified installation');
+    const digest = state(world).recentEvents.map(event => event.text).join('\n');
     assert.match(digest, /Upstream desktop güncellendi/);
     assert.match(digest, /Yeni Atmos Files sürümü: 2\.0\.26 -> 2\.0\.27/);
     assert.match(digest, /atmos-files-update\.service tetiklendi \(sürüm 2\.0\.27\)/);
@@ -446,7 +469,7 @@ test('baseline syncs fast-forward, detects conflict, suppresses repeats and trig
 
     const repeat = runWatch(world);
     assert.strictEqual(repeat.status, 0, repeat.stderr);
-    assert.strictEqual(notifications(world).length, 1, 'no duplicate notification on repeat');
+    assert.deepEqual(notifications(world), []);
     assert.strictEqual(systemctlCalls(world).length, 1, 'update service not started twice for same version');
   } finally {
     fs.rmSync(world.dir, { recursive: true, force: true });
@@ -469,16 +492,15 @@ test('open PR CI changes are detected without PR metadata changes and slurped ch
 
     const changed = runWatch(world);
     assert.strictEqual(changed.status, 0, changed.stderr);
-    const notes = notifications(world);
-    assert.strictEqual(notes.length, 1, 'CI change on an unchanged open PR is notified');
-    assert.match(notes[0].join('\n'), /PR #1 CI durumu: success -> failure/);
+    assert.deepEqual(notifications(world), []);
+    assert.match(summary(world), /PR #1 CI durumu: success -> failure/);
     assert.strictEqual(state(world).prs['1'].ci, 'failure');
     assert.match(state(world).prs['1'].fingerprint, /^2026-12-26T10:00:00Z\|1\|1\|/, 'PR metadata fingerprint is unchanged');
     assert.match(summary(world), /\| #1 \| First test PR \| open \| hayır \| failure \|/);
 
     const repeat = runWatch(world);
     assert.strictEqual(repeat.status, 0, repeat.stderr);
-    assert.strictEqual(notifications(world).length, 1, 'unchanged CI is not re-notified');
+    assert.deepEqual(notifications(world), []);
   } finally {
     fs.rmSync(world.dir, { recursive: true, force: true });
   }
@@ -626,14 +648,13 @@ test('origin/atmos-files is preferred when it exists and feat/atmos-files is the
     const switchedSummary = summary(world);
     assert.match(switchedSummary, new RegExp(`Geliştirme dalı: origin/atmos-files @ ${newDevSha.slice(0, 7)} \\(öncelikli\\)`));
     assert.match(switchedSummary, /shared\.txt/, 'merge-tree used the preferred branch');
-    const notes = notifications(world);
-    assert.strictEqual(notes.length, 1);
-    assert.match(notes[0].join('\n'), /Geliştirme dalı seçimi: origin\/feat\/atmos-files -> origin\/atmos-files \(öncelikli\)/);
+    assert.deepEqual(notifications(world), [], 'a new branch tip with the same conflict stays quiet');
+    assert.match(switchedSummary, /Geliştirme dalı seçimi: origin\/feat\/atmos-files -> origin\/atmos-files \(öncelikli\)/);
     assert.deepEqual(systemctlCalls(world), []);
 
     const repeat = runWatch(world);
     assert.strictEqual(repeat.status, 0, repeat.stderr);
-    assert.strictEqual(notifications(world).length, 1, 'branch switch is not re-notified');
+    assert.deepEqual(notifications(world), []);
     assert.strictEqual(state(world).conflict.devBranch, 'atmos-files');
   } finally {
     fs.rmSync(world.dir, { recursive: true, force: true });
@@ -676,7 +697,7 @@ test('failed update-service start is retried on the next run and error notificat
     assert.strictEqual(failed.status, 0, failed.stderr);
     assert.strictEqual(systemctlCalls(world).length, 1);
     let notes = notifications(world);
-    assert.strictEqual(notes.length, 2, 'release digest + error notification');
+    assert.strictEqual(notes.length, 1, 'only the start error is notified');
     assert.match(notes.map(n => n.join('\n')).join('\n'), /atmos-files-update\.service başlatılamadı/);
     assert.strictEqual(state(world).release.version, '2.0.27');
     assert.strictEqual(state(world).release.triggeredVersion, '2.0.26');
@@ -685,20 +706,20 @@ test('failed update-service start is retried on the next run and error notificat
     assert.strictEqual(failedAgain.status, 0, failedAgain.stderr);
     assert.strictEqual(systemctlCalls(world).length, 2, 'trigger retried');
     notes = notifications(world);
-    assert.strictEqual(notes.length, 2, `same trigger error not re-notified within cooldown: ${JSON.stringify(notes)}`);
+    assert.strictEqual(notes.length, 1, `same trigger error not re-notified within cooldown: ${JSON.stringify(notes)}`);
 
     const recovered = runWatch(world);
     assert.strictEqual(recovered.status, 0, recovered.stderr);
     assert.strictEqual(systemctlCalls(world).length, 3);
     notes = notifications(world);
-    assert.strictEqual(notes.length, 3);
-    assert.match(notes[2].join('\n'), /atmos-files-update\.service tetiklendi \(sürüm 2\.0\.27\)/);
+    assert.strictEqual(notes.length, 1);
+    assert.match(summary(world), /atmos-files-update\.service tetiklendi \(sürüm 2\.0\.27\)/);
     assert.strictEqual(state(world).release.triggeredVersion, '2.0.27');
 
     const stable = runWatch(world);
     assert.strictEqual(stable.status, 0, stable.stderr);
     assert.strictEqual(systemctlCalls(world).length, 3, 'successful trigger not repeated');
-    assert.strictEqual(notifications(world).length, 3);
+    assert.strictEqual(notifications(world).length, 1);
   } finally {
     fs.rmSync(world.dir, { recursive: true, force: true });
   }

@@ -47,7 +47,7 @@ EOF
 notify_user() {
   local title="$1" body="$2"
   if command -v notify-send >/dev/null 2>&1; then
-    notify-send -a "Atmos Files" -i atmos-files "$title" "$body" >/dev/null 2>&1 || true
+    notify-send -a "Atmos Files" -i atmos-files -h string:desktop-entry:atmos-files "$title" "$body" >/dev/null 2>&1 || true
   fi
 }
 
@@ -434,7 +434,7 @@ PY
   fi
 
   log_update "Güncellendi: Atmos Files $new_ver (imza, SHA-256 ve aday testleri doğrulandı)"
-  if [[ "$do_notify" -eq 1 ]]; then
+  if [[ "$do_notify" -eq 1 && "$new_ver" != "$cur_ver" ]]; then
     notify_user "Atmos Files güncellendi ($new_ver)" "Yeni sürüm doğrulandı ve bir sonraki açılış için hazır."
   fi
 }
