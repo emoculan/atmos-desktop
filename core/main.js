@@ -11,19 +11,18 @@ const { createExtensionHost, checkCompatibility } = require('./js/core/extension
 const { createExtensionPreferences } = require('./js/core/extension-preferences.cjs');
 const { createExtensionCatalog } = require('./js/core/extension-catalog.cjs');
 const { createExtensionTrust } = require('./js/core/extension-trust.cjs');
-const links = require('./js/core/extension-links.cjs');
 const { resolveDependencies, dependentsOf, refOf } = require('./js/core/extension-dependencies.cjs');
-const { POWER_ACTIONS, runPower } = require('./js/core/power.cjs');
-const { controlPath, listenForControl, stampFile, fileReplaced, openFolderOf, installFileOf, snapLayoutsOf, atmosCommandOf, writeReply } = require('./js/core/session-control.cjs');
-const { terminalEnv, loginShell, localPathOf, createTerminalHost } = require('./system/terminal/terminal-host.cjs');
-const { createSnip, parsePpm } = require('./js/core/snip.cjs');
-const { cropRgb, encodePngOnWorkers } = require('./js/core/png-encode.cjs');
+const { controlPath, listenForControl, stampFile, openFolderOf, installFileOf, snapLayoutsOf, atmosCommandOf, writeReply } = require('./js/core/session-control.cjs');
+const { terminalEnv } = require('./system/terminal/terminal-host.cjs');
+const { createTerminalMain } = require('./system/terminal/terminal-main.cjs');
+const { createSnipMain } = require('./system/snip/snip-main.cjs');
 const { createExtensionAsks } = require('./system/extensions/extension-asks.cjs');
 const { createExtensionData } = require('./system/extensions/extension-data.cjs');
 const { createExtensionSources } = require('./system/extensions/extension-sources.cjs');
 const { createExtensionDescribe } = require('./system/extensions/extension-describe.cjs');
 const { createExtensionRunning } = require('./system/extensions/extension-running.cjs');
 const { createExtensionServing } = require('./system/extensions/extension-serving.cjs');
+const { createBackgroundMain } = require('./system/extensions/background-main.cjs');
 const { createExtensionStandIns } = require('./system/extensions/extension-stand-ins.cjs');
 const { createExtensionInstalls } = require('./system/extensions/extension-installs.cjs');
 const { createDeveloperFolders } = require('./system/extensions/extension-developer.cjs');
@@ -31,23 +30,24 @@ const { createDeveloperFolderStore } = require('./js/core/extension-developer-fo
 const { createWallpaperMain } = require('./system/appearance/wallpaper-main.cjs');
 const { createFilesMain } = require('./system/files/host/files-main.cjs');
 const { createTaskbarMain } = require('./system/taskbar/taskbar-main.cjs');
+const { createWebMain } = require('./system/web/web-main.cjs');
+const { createPermissionsMain } = require('./system/web/permissions-main.cjs');
 const _mediaKeys = require('./js/core/media-keys.cjs').createMediaKeys();
-const { appEnv: filesAppEnv, createOpener: createFileOpener } = require('./system/files/host/files-open.cjs');
+const { appEnv: filesAppEnv } = require('./system/files/host/files-open.cjs');
 const { createDisplayScale, readDisplayConf } = require('./js/core/display-scale.cjs');
-const { createRecording, watchRecording } = require('./js/core/recording.cjs');
+const { createRecordingMain } = require('./system/snip/recording-main.cjs');
 const { createDevicesMain } = require('./system/devices/devices-main.cjs');
 const { createComputerMain } = require('./system/computer/computer-main.cjs');
+const { createPowerMain } = require('./system/computer/power-main.cjs');
 const { readLuaReport, checkLuaReport } = require('./js/core/hyprland-lua-check.cjs');
 const { requestSocketPath, createHyprRequest } = require('./js/core/hypr-request.cjs');
 const { createShellState } = require('./js/core/shell-state.cjs');
 const { createLockMain } = require('./system/lock/lock-main.cjs');
 const { createCommandMain } = require('./system/command/command-main.cjs');
 const { pagesByProcess } = require('./system/command/processes.cjs');
-const { BASELINE_BROWSER } = require('./js/core/extension-permissions.cjs');
-const { createLocationGate } = require('./js/core/location-gate.cjs');
 const frames = require('./js/core/extension-frames.cjs');
 const { resolveContainedPath } = require('./js/core/path-security.cjs');
-const { createWebSeat, WEB_SCHEME } = require('./js/core/web-seat.cjs');
+const { WEB_SCHEME } = require('./js/core/web-seat.cjs');
 const { sandboxState, webRefusal, communityRefusal } = require('./js/core/chromium-sandbox.cjs');
 const { enableBlinkFeatures } = require('./js/core/blink-features.cjs');
 const { fromAtmosPage, gated } = require('./js/core/ipc-gate.cjs');
@@ -56,25 +56,27 @@ const { lua: hyprLua, HYPRCTL } = require('./js/core/hypr.cjs');
 const { eventSocketPath, listenForEvents } = require('./js/core/hypr-events.cjs');
 const { createWindowModel } = require('./js/core/windows.cjs');
 const { createOwnWindows } = require('./js/core/own-windows.cjs');
-const { createAppCatalog } = require('./js/core/desktop-entries.cjs');
-const { createAppNotifications } = require('./system/shell/app-notifications.cjs');
+const { createAppsMain } = require('./system/apps/apps-main.cjs');
+const { createNotificationsMain } = require('./system/shell/notifications-main.cjs');
 const { watchVideoDecode } = require('./js/core/video-decode.cjs');
 const { fitOnScreen } = require('./system/shell/panel-geometry.cjs');
 const { createAppearanceMain } = require('./system/appearance/appearance-main.cjs');
 const { createShellMain } = require('./system/shell/shell-main.cjs');
 const { createPanelWindowsMain } = require('./system/shell/panel-windows-main.cjs');
 const { createSwitcherMain } = require('./system/shell/switcher-main.cjs');
+const { createSurfaceMain } = require('./system/shell/surface-main.cjs');
+const { createCanvasMain } = require('./system/shell/canvas-main.cjs');
+const { createFlyoutsMain } = require('./system/shell/flyouts-main.cjs');
+const { createClipboardMain } = require('./system/clipboard/clipboard-main.cjs');
 const { createIntroMain } = require('./system/shell/intro-main.cjs');
+const { createLeaveMain } = require('./system/shell/leave-main.cjs');
 const { createOrder } = require('./system/shell/order-windows.cjs');
 const { createWindowIcons } = require('./js/core/window-icons.cjs');
 const { createShellGuard } = require('./system/shell/shell-guard.cjs');
 const { createOpenApps } = require('./js/core/open-apps.cjs');
-const { SURFACE_TITLES, SURFACE_SIZES, surfaceWindowOptions, asksAsSurface } = require('./js/core/surface-windows.cjs');
-const { createFrameRelay } = require('./js/core/frame-relay.cjs');
-const { TO_DESKTOP, TO_SHELL, checkMessage, checkFlyout, SNAP_LAYOUTS, SHELL_TITLES } = require('./system/shell/shell-windows.cjs');
-const { createClipboardHistory, createPictureDecoder, pasteKeys, FORGET_CHOICES } = require('./js/core/clipboard-history.cjs');
+const { TO_DESKTOP, TO_SHELL, checkMessage } = require('./system/shell/shell-windows.cjs');
 const { mimeFor: _mimeFor } = require('./js/core/protocol-files.cjs');
-const { APP_ORIGIN: _APP_ORIGIN, isAppUrl: _isAppUrl, originOf: _originOf, mayOpenExternally, guardContents } = require('./js/core/app-navigation.cjs');
+const { APP_ORIGIN: _APP_ORIGIN, isAppUrl: _isAppUrl } = require('./js/core/app-navigation.cjs');
 
 let _extensionPreferences = null;
 let _startupDisabled = { plugin: new Set(), service: new Set() };
@@ -555,7 +557,7 @@ const { standInBase: _standInBase } = createExtensionStandIns({
 });
 const _described = createExtensionDescribe({
   ..._extensionState, page: _page, roles: _roles, ROLE, manager: _manager, dependents: () => _dependents, devFolders: () => _devFolders,
-  entryOf: _entryOf, isBuiltIn: _isBuiltIn, standInBase: _standInBase, taskbarSlots: () => _taskbarSlots(), backgroundExtensions: _backgroundExtensions,
+  entryOf: _entryOf, isBuiltIn: _isBuiltIn, standInBase: _standInBase, taskbarSlots: () => _taskbarSlots(), backgroundExtensions: () => _backgroundExtensions(),
 });
 const { describeExtension: _describeExtension, extensionFiles: _extensionFiles, filesOf: _filesOf, listedFiles: _listedFiles } = _described;
 // The running ones, and their files served to their windows (atmos-ext://).
@@ -563,7 +565,7 @@ const { activeEntries: _activeEntries, framedEntries: _framedEntries, registerPr
   electron: { protocol }, coreDir: __dirname, catalog: _catalog, trust: () => _trust, isActive: _isActive, storageClearing: () => _extensionData.storageClearing(),
 });
 // Its windows and what's told of them, for starting, stopping and installing.
-const _extensionWindows = { atmosWindows: _atmosWindows, refreshPanelWindows: () => _panels.refresh(), activeEntries: _activeEntries, installBrowserPermissions: _installBrowserPermissions };
+const _extensionWindows = { atmosWindows: _atmosWindows, refreshPanelWindows: () => _panels.refresh(), activeEntries: _activeEntries, installBrowserPermissions: entries => _installBrowserPermissions(entries) };
 const _running = createExtensionRunning({
   ..._extensionState, ..._extensionWindows, ..._described, page: _page, ROLE, startupDisabled: () => _startupDisabled, resolveDependencyState: _resolveDependencyState,
   isUsableAlone: _isUsableAlone, slotsChanged: () => _slotsChanged(), broadcastManager: _broadcastManager,
@@ -584,16 +586,16 @@ const _extensionData = createExtensionData({
 });
 const _extensionAsks = createExtensionAsks({
   electron: { app, BrowserWindow, dialog, shell }, page: _page, roles: _roles, ROLE, mustActFor: _mustActFor, isAppUrl: _isAppUrl,
-  catalog: _catalog, trust: () => _trust, isActive: _isActive, entryOf: _entryOf, web: () => _web, openExternally: _openExternally,
-  desktopWindow: _desktopWindow, surfaceWindows: () => _surfaceWindows, surfacePress: () => _surfacePress,
+  catalog: _catalog, trust: () => _trust, isActive: _isActive, entryOf: _entryOf, web: () => _web, openExternally: url => _openExternally(url),
+  desktopWindow: _desktopWindow, surfaceWindows: () => _surfaceWindows, surfacePress: () => _surfacePress(),
   dialogOwner: _dialogOwner, showOpen: _showOpen, askingExtension: _askingExtension, shownName: _shownName,
-  presentNotification: _presentNotification, dismissNotification: _dismissNotification, appNotifications: () => _appNotifications, extensionPreferences: () => _extensionPreferences,
+  presentNotification: notice => _presentNotification(notice), dismissNotification: () => _dismissNotification(), appNotifications: () => _appNotifications, extensionPreferences: () => _extensionPreferences,
 });
 const _devFolderStore = createDeveloperFolderStore({ file: path.join(app.getPath('userData'), 'extension-developer-folders.json') });
 const _devFolders = createDeveloperFolders({
   electron: { BrowserWindow, dialog }, frames, catalog: _catalog, trust: () => _trust, dependencyState: () => _dependencyState, started: () => _started,
   extensionFiles: _extensionFiles, filesOf: _filesOf, listedFiles: _listedFiles, describeExtension: _describeExtension,
-  activeEntries: _activeEntries, isUsableAlone: _isUsableAlone, installBrowserPermissions: _installBrowserPermissions,
+  activeEntries: _activeEntries, isUsableAlone: _isUsableAlone, installBrowserPermissions: entries => _installBrowserPermissions(entries),
   atmosWindows: _atmosWindows, freshPanelIcons: entry => _panels.freshIcons(entry), refreshPanelWindows: () => _panels.refresh(), broadcastManager: _broadcastManager,
   store: _devFolderStore, stopDeveloperNow: _running.stopDeveloperNow,
 });
@@ -783,214 +785,23 @@ const _lock = createLockMain({
   electron: { app }, page: _page, ROLE, hyprEval: _hyprEvalOften, runProgram: _runProgram, onChange: () => _wallpaper.visibility(),
 });
 
-// ── Restarting, and the power commands (power.cjs) ───────────────────────────
-_page.handle('extensions:restart', [ROLE.desktop], () => {
-  // quit() (not exit()) closes windows normally, so the renderer's unload
-  // handlers flush pending saves and the window state is written.
-  _relaunchAtmos();
-  app.quit();
+// ── Restarting, and the power commands (system/computer/power-main.cjs) ──────
+// Restarting Atmos, and lock, sleep, log out, restart and shut down.
+const { power: _power } = createPowerMain({
+  electron: { app }, page: _page, ROLE, relaunchAtmos: _relaunchAtmos, noRestart: () => { _sessionRestart = false; }, intro: () => _intro,
 });
 
-// The power commands (rev/lock, rev/sleep, rev/logout, rev/reboot,
-// rev/shutdown), in the Atmos session on Linux only (power.cjs). Log out is
-// quitting with 0, which ends the session; the others start a program and
-// leave the rest to the system (reboot and shutdown stop Atmos as they go).
-_page.handle('app:version', [ROLE.desktop], () => app.getVersion());
-const _power = action => runPower(action, {
-  before: () => _intro.beforePower(),
-  after: started => _intro.afterPower(started),
-  exists: file => { try { return fs.statSync(file).isFile(); } catch { return false; } },
-  spawn: (file, args) => {
-    const child = require('child_process').spawn(file, args, { detached: true, stdio: 'ignore' });
-    child.on('error', error => console.warn(`[power] ${file}: ${error.message}`));
-    if (child.pid === undefined) throw new Error(`${path.basename(file)} couldn’t be started`);
-    child.unref();
-  },
-  run: (file, args, { timeoutMs }) => new Promise(resolve => {
-    let child, stderr = '', done = false;
-    const finish = result => { if (!done) { done = true; clearTimeout(timer); resolve(result); } };
-    const timer = setTimeout(() => { child?.stderr?.destroy(); child?.unref(); finish({ code: null, stderr, timedOut: true }); }, timeoutMs);
-    try { child = require('child_process').spawn(file, args, { stdio: ['ignore', 'ignore', 'pipe'] }); }
-    catch (error) { finish({ code: -1, stderr: error.message }); return; }
-    child.stderr.setEncoding('utf8').on('data', chunk => { if (stderr.length < 4096) stderr += chunk; });
-    child.on('error', error => finish({ code: -1, stderr: error.message }));
-    child.on('close', code => finish({ code, stderr }));
-  }),
-  quit: () => { _sessionRestart = false; app.quit(); },
-});
-_page.handle('power:run', [ROLE.desktop], (_event, action) => _power(action));
-
-// The Ctrl+Alt+Delete screen (js/shell/leave.js; hyprland.lua atmosLeave), a window of the shell's over everything.
-// Made the first time it's asked for. Pressed again while it's open, or when nothing came of the first, the
-// compositor logs out by itself: nothing here has to work for that.
-const LEAVE_CLEAR_MS = 40; // leave.js: cleared, two frames
-const _leavePages = new WeakSet();
-// What it's drawn on: the wallpaper's still the lock screen keeps (lock-look.cjs), sent when it isn't the one its page
-// has. The windows go behind it, so nothing of theirs is read through the icons.
-const _LEAVE_STILL = path.join(app.getPath('userData'), 'lock', 'wallpaper.jpg');
-let _leaveStill = { page: null, stamp: null };
-async function _leaveWallpaper(contents) {
-  let stamp = 'none', still = null;
-  try {
-    const { mtimeMs, size } = await fs.promises.stat(_LEAVE_STILL);
-    stamp = `${mtimeMs} ${size}`;
-    if (_leaveStill.page !== contents || _leaveStill.stamp !== stamp) still = await fs.promises.readFile(_LEAVE_STILL);
-  } catch { stamp = 'none'; still = null; } // no wallpaper: the plain workspace colour
-  if (_leaveStill.page === contents && _leaveStill.stamp === stamp) return {};
-  _leaveStill = { page: contents, stamp };
-  return { still };
-}
-let _leaveOpening = false;
-const _toLeave = payload => { const contents = _shell?.leave.contents(); if (contents) contents.send('shell:message', 'leave', payload); };
-_page.handle('leave:ready', [ROLE.shell], event => { _leavePages.add(event.sender); return true; });
-async function _openLeave(lit = 'lock') {
-  // Without the shell's windows there's nowhere to draw it: what the key always did.
-  if (!_shell) { void _power('logout'); return; }
-  if (_leaveOpening || _shell.leave.shown()) return;
-  _leaveOpening = true;
-  try {
-    _shell.leave.open();
-    for (const until = Date.now() + 4000; Date.now() < until; await new Promise(resolve => setTimeout(resolve, 10))) {
-      const contents = _shell?.leave.contents();
-      if (!contents || !_leavePages.has(contents) || !_shell.leave.ready()) continue;
-      _switcher.cancel();
-      const wallpaper = await _leaveWallpaper(contents);
-      if (_shell?.leave.show()) _toLeave({ type: 'show', lit, ...wallpaper });
-      return;
-    }
-    console.warn('[leave] its window wasn\u2019t ready in 4 s: Ctrl+Alt+Delete again logs out');
-  } finally { _leaveOpening = false; }
-}
-// The launcher's Power. Without the shell's windows it's nothing: only the key itself may log out for want of them.
-_page.handle('power:screen', [ROLE.desktop], () => { if (_shell) void _openLeave(); });
-_page.handle('leave:closing', [ROLE.shell], () => { _shell?.leave.letGo(); return true; });
-_page.handle('leave:close', [ROLE.shell], () => (_shell?.leave.shown() ? _shell.leave.hide() : false));
-_page.handle('leave:choose', [ROLE.shell], async (_event, action) => {
-  if (!_shell?.leave.shown() || !POWER_ACTIONS.includes(action)) return { ok: false, error: 'Not now' };
-  // Shut down: this clears (its page), and the animation takes the desktop from there.
-  if (action === 'shutdown') {
-    await new Promise(resolve => setTimeout(resolve, LEAVE_CLEAR_MS));
-    _shell?.leave.hide();
-    return _power(action);
-  }
-  // Locked, or asleep: away once the locker has the screen, so the desktop never shows between. Restarting and
-  // logging out, it stays until the session goes from under it. One that failed says why, here.
-  const answer = await _power(action);
-  if (answer.ok && (action === 'lock' || action === 'sleep')) { _toLeave({ type: 'hide' }); _shell?.leave.hide(); }
-  return answer;
+// ── The Ctrl+Alt+Delete screen (system/shell/leave-main.cjs) ─────────────────
+const { open: _openLeave } = createLeaveMain({
+  electron: { app }, page: _page, ROLE, shell: () => _shell, switcher: () => _switcher, power: _power,
 });
 
-// The terminal panel's shells (terminal-host.cjs; the panel is
-// terminal-panel.js), on Linux: Atmos's own page only, through the gate, so
-// no extension, frame or web page can start one. node-pty is loaded the
-// first time a terminal opens. Each page's shells end when it reloads or
-// its window goes.
-let _terminalHost = null;
-// What the Terminal's next new tab starts with: a line to run (main's own, never one a page names), or the folder it's in.
-let _terminalNext = null;
-/** `line` run in a new Terminal tab (Settings → Updates, Files' clean-up); false: the Terminal didn't open. */
-const _runInTerminal = line => _newTerminalTab({ line });
-/** A new Terminal tab: `line` run in it, or started in `folder` (Files, / typed as the path). */
-function _newTerminalTab({ line = null, folder = null }) {
-  _terminalNext = { line, folder, at: Date.now() };
-  let opened = false;
-  if (_panelWindows) opened = _panelWindows.open(_panels.panelFor('terminal'), { newTab: true });
-  else {
-    // Atmos in its one window (shell-guard.cjs, an update half installed): the Terminal is a panel in it.
-    const win = _desktopWindow();
-    if (win && !win.isDestroyed()) { win.webContents.send('terminal:new-tab'); opened = true; }
-  }
-  if (!opened) _terminalNext = null;
-  return opened;
-}
-const _terminalOwners = new Map(); // webContents id -> owner
-const _terminalFocused = new Set(); // webContents ids whose terminal has the keyboard (Ctrl+R is the shell's)
-
-function _terminal() {
-  if (!_terminalHost) {
-    const pty = require('node-pty');
-    _terminalHost = createTerminalHost({
-      spawn: pty.spawn,
-      shell: loginShell(process.env, file => { try { return fs.statSync(file).isFile(); } catch { return false; } }),
-      cwd: app.getPath('home'),
-      env: terminalEnv(process.env, { version: app.getVersion() }),
-    });
-  }
-  return _terminalHost;
-}
-
-function _terminalOwner(webContents) {
-  let owner = _terminalOwners.get(webContents.id);
-  if (owner) return owner;
-  owner = { key: webContents.id, send: (...args) => { if (!webContents.isDestroyed()) webContents.send(...args); } };
-  _terminalOwners.set(webContents.id, owner);
-  const end = () => {
-    _terminalHost?.closeOwner(owner);
-    _tellTaskbarAsks(false);
-    _terminalFocused.delete(owner.key);
-  };
-  webContents.once('destroyed', () => { end(); _terminalOwners.delete(owner.key); });
-  // A reload (rev/reload, Ctrl+R elsewhere): the new page starts with none.
-  webContents.on('did-start-navigation', details => { if (details.isMainFrame && !details.isSameDocument) end(); });
-  return owner;
-}
-
-const _ownedTerminal = (event, id) => _terminalHost && _terminalOwners.get(event.sender.id) && Number.isInteger(id);
-// Who may start a shell: the Terminal's own window (step 5), or, without
-// panel windows, Atmos's one window. The rest of the channels act only on
-// the shells that window started.
-function _mayOpenTerminal(event) {
-  const record = _roles.of(event);
-  if (record?.role === ROLE.panel) return record.panel === 'terminal';
-  return record?.role === ROLE.desktop && !_panelWindows;
-}
-_page.handle('terminal:open', [ROLE.desktop, ROLE.panel], async (event, size) => {
-  if (!_mayOpenTerminal(event)) throw new Error('the Terminal is a window of its own');
-  // What main asked for in the next new tab (_newTerminalTab), only that one, only for a few seconds.
-  const next = _terminalNext && Date.now() - _terminalNext.at < 15000 ? _terminalNext : null;
-  _terminalNext = null;
-  const typed = next?.line ?? null;
-  const owner = _terminalOwner(event.sender);
-  // In the folder of the tab it's opened from; Atmos's own line in your home, as ever.
-  const folder = next ? next.folder : Number.isInteger(size?.from) ? await _terminal().folderOf(owner, size.from) : null;
-  if (event.sender.isDestroyed()) return null;
-  return _terminal().open(owner, { cols: Number(size?.cols), rows: Number(size?.rows), typed, folder });
-});
-_page.on('terminal:write', [ROLE.desktop, ROLE.panel], (event, id, data) => { if (_ownedTerminal(event, id)) _terminalHost.write(_terminalOwners.get(event.sender.id), id, data); });
-// How much of a shell's output the page has drawn: the pty waits past what it hasn't (terminal-host.cjs flow control).
-_page.on('terminal:ack', [ROLE.desktop, ROLE.panel], (event, id, count) => { if (_ownedTerminal(event, id)) _terminalHost.ack(_terminalOwners.get(event.sender.id), id, count); });
-_page.on('terminal:resize', [ROLE.desktop, ROLE.panel], (event, id, cols, rows) => { if (_ownedTerminal(event, id)) _terminalHost.resize(_terminalOwners.get(event.sender.id), id, cols, rows); });
-_page.on('terminal:close', [ROLE.desktop, ROLE.panel], (event, id) => { if (_ownedTerminal(event, id)) _terminalHost.close(_terminalOwners.get(event.sender.id), id); });
-// Copy and paste (Ctrl+Shift+C, Ctrl+Shift+V) through Electron's
-// clipboard: the page itself may not read it. Paste is the page's only once
-// it has a terminal, and goes to xterm, which pastes it as a paste (a shell
-// doesn't run each line as it comes).
-_page.on('terminal:copy', [ROLE.desktop, ROLE.panel], (event, text) => {
-  if (_terminalOwners.has(event.sender.id) && typeof text === 'string' && text.length <= 1024 * 1024) clipboard.writeText(text);
-});
-_page.handle('terminal:paste', [ROLE.desktop, ROLE.panel], event => (_terminalOwners.has(event.sender.id) ? clipboard.readText() : ''));
-_page.on('terminal:focus', [ROLE.desktop, ROLE.panel], (event, focused) => {
-  if (focused === true) _terminalFocused.add(event.sender.id); else _terminalFocused.delete(event.sender.id);
-});
-// A program in it rang or notified while you weren't looking (terminal-panel.js): a dot on its taskbar entry.
-_page.on('terminal:asks', [ROLE.desktop, ROLE.panel], (event, asks) => { if (_terminalOwners.has(event.sender.id)) _tellTaskbarAsks(asks === true); });
-function _tellTaskbarAsks(asks) {
-  if (!_shellMode || (_shellCache.get('asks')?.keys.length > 0) === asks) return;
-  const payload = { keys: asks ? ['panel:terminal'] : [] };
-  _shellCache.set('asks', payload);
-  _toShell('asks', payload);
-}
-// A path pressed in a terminal. Its text is whatever a program printed, so it's shown,
-// never opened: a folder in Files, a file chosen in its folder (whichever way
-// shell.showItemInFolder goes: Files, or the system's with Files off). You open it from there.
-_page.handle('terminal:locate', [ROLE.desktop, ROLE.panel], (event, id, printed) => (_ownedTerminal(event, id) ? _terminalHost.locate(_terminalOwners.get(event.sender.id), id, printed) : []));
-_page.on('terminal:show', [ROLE.desktop, ROLE.panel], async (event, where) => {
-  const full = _terminalOwners.has(event.sender.id) ? localPathOf(where, require('os').hostname()) : null;
-  if (!full) return;
-  const stats = await fs.promises.stat(full).catch(() => null);
-  if (!stats) return;
-  if (stats.isDirectory()) _openFiles(full);
-  else shell.showItemInFolder(full);
+// ── The Terminal (system/terminal/terminal-main.cjs) ─────────────────────────
+// Its shells, whose each one is, and who may open one.
+const { runInTerminal: _runInTerminal, newTab: _newTerminalTab, focused: _terminalFocused } = createTerminalMain({
+  electron: { app, clipboard, shell }, page: _page, roles: _roles, ROLE, desktopWindow: _desktopWindow, openFiles: folder => _openFiles(folder),
+  panels: () => _panels, panelWindows: () => _panelWindows, shellMode: () => _shellMode,
+  shellCache: () => _shellCache, toShell: (topic, payload) => _toShell(topic, payload),
 });
 
 // ── Atmos Files (system/files/host/files-main.cjs) ─────────────────────────────
@@ -1016,15 +827,6 @@ const _command = createCommandMain({
     return { metrics: app.getAppMetrics(), nameOf, names: pagesByProcess(webContents.getAllWebContents(), { isAppUrl: _isAppUrl, titleOf, nameOf, ownerOf }) };
   },
 });
-
-// The snipping tool (snip.cjs), in the Atmos session on Linux: the
-// compositor's keys (atmos-control snip…) and rev/screenshot. Atmos's own:
-// the page gets a thumbnail to show and, for its viewer, the picture of a
-// screenshot it was just told about, by id; never a path, and nothing for
-// extensions, frames or web pages.
-let _snip = null;
-const _screenshots = new Map(); // id -> file, the last 20
-let _screenshotId = 0;
 
 // ── The window model (windows.cjs) ────────────────────────────────────────────
 // Every window Hyprland manages, Atmos's and native apps', mirrored from its
@@ -1128,7 +930,7 @@ const _SETTINGS_WINDOW = 'atmos-settings'; // Settings' window, the desktop page
 const _panels = createPanelWindowsMain({
   electron: { app, BrowserWindow }, page: _page, roles: _roles, ROLE, coreDir: __dirname, frames,
   settingsWindow: _SETTINGS_WINDOW, pickWindow: _PICK_WINDOW, filesIcon: _FILES_ICON,
-  isActive: _isActive, filesOf: _filesOf, framedEntries: _framedEntries, isWebExtension: _isWebExtension, openFiles: _openFiles, filesMain: _filesMain,
+  isActive: _isActive, filesOf: _filesOf, framedEntries: _framedEntries, isWebExtension: ref => _isWebExtension(ref), openFiles: _openFiles, filesMain: _filesMain,
   shell: () => _shell, windows: () => _windows, sendWindows: _sendWindows, toShell: (topic, payload) => _toShell(topic, payload), shellCache: _shellCache,
   slotsChanged: () => _slotsChanged(), hyprEvalOk: _hyprEvalOk, workArea: () => _windowLook.workArea(), fontDefaults: () => _fontDefaults(),
   actedJustNow: contents => _extensionAsks.actedJustNow(contents), terminalFocused: _terminalFocused, web: () => _web, relay: () => _relay,
@@ -1142,7 +944,7 @@ const { start: _startShell } = createShellMain({
   shellCache: _shellCache, toShell: (topic, payload) => _toShell(topic, payload), relaunchAtmos: _relaunchAtmos,
   hyprEvalOften: _hyprEvalOften, hyprEvalOk: _hyprEvalOk, hyprMonitors: _hyprMonitors, fontDefaults: () => _fontDefaults(),
   tellKeptSpace: (...said) => _windowLook.tellKeptSpace(...said), tellTaskbarApps: () => _tellTaskbarApps(), filesMain: _filesMain,
-  clipboardHistory: _clipboardHistory, clipboard: () => _clipboard, clipboardHidden: () => { _clipboardShown = false; },
+  clipboardHistory: () => _clipboardHistory(), clipboard: () => _clipboard(), clipboardHidden: () => _clipboardHidden(),
   switcher: _switcher, panels: _panels, opened: host => { _shell = host; },
 });
 
@@ -1162,49 +964,14 @@ const {
   notifications: () => _extensionAsks.notifications,
 });
 
-// ── The desktop page's own child windows (surface-window.js; step 7) ──────────
-// Opened by the desktop page itself (window.open, the same renderer), which
-// draws them.
-// Allowed only by a name made up each run and given to the desktop window
-// alone, so no extension frame can open one (Electron doesn't say which
-// frame opened a window); with no role of their own, they can't ask the main
-// process for anything. Their input counts as Atmos's window's (a link
-// opened just after).
-const _surfaceNames = Object.fromEntries(Object.keys(SURFACE_TITLES).map(kind => [kind, `atmos-${kind}-${require('crypto').randomBytes(16).toString('hex')}`]));
-const _surfaceWindows = new Map(); // kind -> BrowserWindow
-let _surfacePress = null;          // { kind, x, y, at }: the last mouse-button press in one
-let _surfacesClosing = false;
-app.on('before-quit', () => { _surfacesClosing = true; });
-const _surfaceKind = frameName => Object.keys(_surfaceNames).find(kind => _surfaceNames[kind] === frameName) || null;
-_page.on('surface-window:name', [ROLE.desktop], (event, kind) => {
-  event.returnValue = _shell && typeof kind === 'string' && Object.hasOwn(_surfaceNames, kind) ? _surfaceNames[kind] : null;
+// ── The desktop page's own child windows (system/shell/surface-main.cjs) ──────
+// Settings' window: opened and drawn by the desktop page itself.
+const { openChild: _surfaceChild, adopt: _adoptSurface, windows: _surfaceWindows, press: _surfacePress } = createSurfaceMain({
+  electron: { app }, page: _page, roles: _roles, ROLE, isAppUrl: _isAppUrl, shell: () => _shell, panelWindows: () => _panelWindows, panels: _panels,
+  web: () => _web, settingsWindow: _SETTINGS_WINDOW, fontDefaults: () => _fontDefaults(),
 });
-/** The window.open of a child window (app-navigation.cjs openChild): its options, or null (refused). */
-function _surfaceChild(contents, details) {
-  const kind = _surfaceKind(details?.frameName);
-  if (!kind || _surfacesClosing || details.url !== 'about:blank' || !_shell) return null;
-  if (_roles.ofContents(contents, _isAppUrl)?.role !== ROLE.desktop) return null;
-  return surfaceWindowOptions(kind, { fontDefaults: _fontDefaults() });
-}
-/** A child window made (did-create-window): the shell's to place, its input Atmos's. */
-function _adoptSurface(opener, win, frameName) {
-  const kind = _surfaceKind(frameName);
-  if (!kind || _roles.ofContents(opener, _isAppUrl)?.role !== ROLE.desktop) return;
-  _surfaceWindows.set(kind, win);
-  win.setTitle(SURFACE_TITLES[kind]);
-  win.on('page-title-updated', event => event.preventDefault());
-  _web.addWindow(win);
-  win.webContents.on('before-mouse-event', (_event, mouse) => {
-    if (mouse.type === 'mouseDown') _surfacePress = { kind, x: mouse.x, y: mouse.y, at: Date.now() };
-  });
-  // Settings' is an app's window (7b): placed, on the taskbar and in Alt+Tab as a panel's is.
-  if (kind === 'settings') _panelWindows?.adopt(_SETTINGS_WINDOW, win, { label: SURFACE_TITLES.settings, ref: null, icon: _panels.iconData(_SETTINGS_ICON), minWidth: SURFACE_SIZES.settings.minWidth, minHeight: SURFACE_SIZES.settings.minHeight });
-  win.on('closed', () => { if (_surfaceWindows.get(kind) === win) _surfaceWindows.delete(kind); });
-}
-// Settings' window's buttons (Core's title bar, drawn by the desktop page in it), and bringing it forward when it's opened again.
-const _SETTINGS_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>';
-_page.handle('surface-window:control', [ROLE.desktop], (_event, kind, action) => (kind === 'settings' && typeof action === 'string' ? _panelWindows?.controlOf(_SETTINGS_WINDOW, action) ?? false : false));
 
+// ── Between the desktop page and the shell's windows (shell-windows.cjs) ──────
 // Whether the shell's windows gave way this login, and why (the page says so once).
 _page.handle('shell:fell-back', [ROLE.desktop], () => _shellFellBack);
 // After a crash: whose, and the names of the apps it closed (said once), or null; and those opened again.
@@ -1251,187 +1018,34 @@ _page.on('shell:send', [ROLE.desktop, ROLE.shell], (event, topic, payload) => {
   // None of them brings the desktop window to the front: it covers the screen, and would hide every app.
   for (const contents of _roles.contentsOf([ROLE.desktop])) contents.send('shell:message', message.topic, message.payload);
 });
-// The desktop as a canvas: the desktop page's press on
-// its bare background, still held. On Hyprland's request socket, not a hyprctl process: the sooner the compositor has it,
-// the less of the drag it misses. Fixed text; nothing of the page's goes in. _hyprEval, not _hyprEvalOften (18 Nov):
-// a zoom step or Show desktop (a toggle) Hyprland was sent and was slow to answer is never run a second time by hyprctl.
-// Its wheel there: zoomed out (down) or back in (up), around the pointer (the compositor's src/atmos/zoom.cpp takes the wheel from then on).
-_page.handle('canvas:zoom', [ROLE.desktop], async (_event, steps) => {
-  if (!_shellMode || !Number.isFinite(Number(steps)) || Number(steps) === 0) return false;
-  try { await _hyprEval(hyprLua.canvasZoom(Number(steps))); return true; } catch { return false; }
-});
-_page.handle('canvas:grab', [ROLE.desktop], async () => {
-  if (!_shellMode) return false;
-  try { await _hyprEval(hyprLua.canvasGrab()); return true; } catch { return false; }
-});
-// The desktop's right-click menu (js/core/desktop-menu.js): what its keys do, asked by a word of a few. "available": whether this is the session
-// (elsewhere the menu has none of them). Fixed text to Hyprland; nothing of the page's goes in.
-// The taskbar's Show desktop strip (taskbar.js) asks the same, as Super+D does.
-_page.handle('desktop:do', [ROLE.desktop, ROLE.shell], async (_event, word) => {
-  if (!_shellMode) return false;
-  if (word === 'available') return true;
-  if (word === 'grid') return _display().windowGrid() > 0;
-  if (word === 'grid-on' || word === 'grid-off') { await _display().setWindowGrid(word === 'grid-on' ? true : 0); return true; }
-  const lua = word === 'fit' ? hyprLua.canvasFit() : word === 'show-desktop' ? hyprLua.showDesktop() : null;
-  if (!lua) return false;
-  try { await _hyprEval(lua); return true; } catch { return false; }
-});
-// Each shell window the size of what it draws (Hyprland blurs a window's
-// whole rectangle): its page says, the window follows.
-const _drawnSize = value => Number.isFinite(value) && value > 0 && value < 100000;
-// The command bar's window lost the keyboard as it opened: given it back (bar.js; shell-host.cjs refocusBar).
-_page.handle('bar:refocus', [ROLE.shell], () => _shell?.refocusBar() ?? false);
-_page.handle('bar:size', [ROLE.shell], (_event, height, standing, tall) => (_drawnSize(height) ? _shell?.barSize(height, standing, tall) ?? null : null));
-_page.handle('switcher:size', [ROLE.shell], (_event, size) => (_drawnSize(size?.width) && _drawnSize(size?.height) ? _shell?.switcherResize(size) ?? null : null));
-// A taskbar flyout (the volume, the calendar, an app's windows): its own
-// window, the size of what it draws, above the taskbar's button, with the
-// keyboard while it's open. The taskbar asks; the flyout's page draws it.
+
+// ── The desktop as a canvas (system/shell/canvas-main.cjs) ────────────────────
+// Moved, zoomed, its right-click menu and Show desktop.
+createCanvasMain({ page: _page, ROLE, shellMode: () => _shellMode, hyprEval: _hyprEval, display: () => _display() });
+
+// Said to every one of the shell's windows.
 const _toShell = (topic, payload) => {
   // Any other flyout, or none: a slot's page over that window goes.
   if (topic === 'flyout' && payload?.kind !== 'slot') _closeSlotPopup();
   for (const contents of _roles.contentsOf([ROLE.shell])) contents.send('shell:message', topic, payload);
 };
-_page.handle('flyout:open', [ROLE.shell], (_event, request) => {
-  const flyout = checkFlyout(request);
-  if (!flyout || !_shell) return null;
-  if (flyout.kind === 'slot') { _clipboardShown = false; if (_openSlotPopup(flyout)) return true; _toShell('flyout', { type: 'hide' }); return null; }
-  // An app's menu: what it says is the main process's own. An Atmos app's
-  // window: what closing it does, Quit. Nothing to say: no menu.
-  if (flyout.kind === 'app') {
-    const key = flyout.data.key;
-    const panel = _taskbarPanel(key);
-    const found = panel ? _panelWindows?.apps().find(item => item.id === panel.id) : null;
-    const label = found?.label || panel?.spec.label || _taskbarProgramName(key) || key.slice(6);
-    // Another program's windows (not an Atmos app's: those have Quit): Close window, or Close all windows (6 Dec, the user).
-    const windows = found ? 0 : _taskbarNativeWindows(key).length;
-    if (!found && !windows) return null;
-    flyout.data = {
-      key, id: found?.id ?? null, label: String(label).slice(0, 120), hidden: found?.hidden === true, closes: found ? found.closes : null,
-      community: found ? found.community === true : panel?.spec.community === true, windows,
-    };
-  }
-  _clipboardShown = false;
-  _toShell('flyout', { type: 'show', kind: flyout.kind, data: flyout.data });
-  return _shell.showFlyout(flyout);
-});
-// Step 8: an Atmos window's snap layouts, just below its maximise button
-// while the pointer rests there (`button`: its place in the window; null as
-// the pointer leaves it). Shown for the window the button is in, as the
-// window model has it; a zone chosen there snaps that window (hyprland.lua
-// atmosSnap), never one the page names.
-const _buttonRect = box => (box && [box.x, box.y, box.width, box.height].every(n => Number.isFinite(n) && Math.abs(n) <= 100000) && box.width > 0 && box.height > 0 ? box : null);
-function _snapLayouts(window, button) {
-  if (!_shell || !window?.address) return false;
-  const box = _buttonRect(button);
-  if (!box || !Array.isArray(window.at)) return _shell.snapLayoutsPointer('button', false);
-  return _showSnapLayouts(window.address, { x: window.at[0] + box.x + box.width / 2, y: window.at[1] + box.y + box.height });
-}
-function _showSnapLayouts(address, anchor) {
-  const showing = _shell.state().flyout;
-  if (showing.shown && showing.kind === 'snap' && showing.snapFor === address) return _shell.snapLayoutsPointer('button', true);
-  _clipboardShown = false;
-  _toShell('flyout', { type: 'show', kind: 'snap', data: { layouts: SNAP_LAYOUTS } });
-  return _shell.showSnapLayouts({ address, anchor });
-}
-// The same for an app's window, its title bar Atmos's (drawn by the compositor, through the control channel):
-// only a native window the window model has, the point on its screen (layout points) where the compositor says.
-function _snapLayoutsOfApp({ address, at, leave }) {
-  if (!_shell || !_windows) return false;
-  const window = _windows.list().find(item => item.address === address);
-  if (!window || window.kind !== 'native') return false;
-  if (leave) return _shell.snapLayoutsPointer('button', false);
-  return _showSnapLayouts(address, at);
-}
-_page.handle('panel-window:snap-layouts', [ROLE.panel], (event, button) => _snapLayouts(_panelWindows?.windowFor(event), button));
-_page.handle('surface-window:snap-layouts', [ROLE.desktop], (_event, kind, button) => (kind === 'settings' ? _snapLayouts(_panelWindows?.windowOfId(_SETTINGS_WINDOW), button) : false));
-// A taskbar flyout's window lost the keyboard as it opened: given it back (flyout.js; shell-host.cjs refocusFlyout).
-_page.handle('flyout:refocus', [ROLE.shell], () => _shell?.refocusFlyout() ?? false);
-_page.handle('flyout:snap-pointer', [ROLE.shell], (_event, inside) => _shell?.snapLayoutsPointer('flyout', inside === true) ?? false);
-_page.handle('flyout:snap', [ROLE.shell], (_event, zone) => {
-  const chosen = _shell?.chooseSnap(typeof zone === 'string' ? zone : '');
-  if (!chosen) return false;
-  _toShell('flyout', { type: 'hide' });
-  void _hyprEval(hyprLua.snapWindow(chosen.address, chosen.zone)).catch(() => {});
-  return true;
-});
-_page.handle('flyout:size', [ROLE.shell], (_event, size) => (_drawnSize(size?.width) && _drawnSize(size?.height) ? _shell?.flyoutSize(size) ?? null : null));
-_page.handle('flyout:close', [ROLE.shell], (_event, focus) => {
-  _clipboardShown = false;
-  _toShell('flyout', { type: 'hide' });
-  return _shell?.hideFlyout(focus === 'none' ? 'none' : 'back') ?? null;
+
+// ── The taskbar's flyouts, and snap layouts (system/shell/flyouts-main.cjs) ───
+const { snapLayoutsOfApp: _snapLayoutsOfApp } = createFlyoutsMain({
+  page: _page, ROLE, shell: () => _shell, windows: () => _windows, panelWindows: () => _panelWindows, settingsWindow: _SETTINGS_WINDOW,
+  toShell: _toShell, hyprEval: _hyprEval,
+  taskbarPanel: _taskbarPanel, taskbarProgramName: _taskbarProgramName, taskbarNativeWindows: _taskbarNativeWindows, openSlotPopup: _openSlotPopup,
+  clipboardHidden: () => _clipboardHidden(),
 });
 
-// Clipboard history (Super+V, as Windows'; clipboard-history.cjs): the last
-// 25 copies, text and pictures, in this process's memory only, for a day;
-// pinned ones in clipboard.json, yours alone, sealed with safeStorage (with
-// no keyring, until Atmos quits); a password manager's secrets never. Drawn
-// in the flyout's window above the taskbar's right end, with the keyboard
-// (js/shell/flyout.js, kind 'clipboard'), sent again as it changes. One
-// chosen goes on the clipboard, the keyboard back to the window that had
-// it, and Hyprland pastes it there (Ctrl+V; Ctrl+Shift+V in a terminal).
-let _clipboard = null;
-let _clipboardPictures = null;
-let _clipboardShown = false;
-const _PASTE_DELAY_MS = 120; // the keyboard back in that window before the keys reach it
-function _clipboardHistory() {
-  _clipboard ??= createClipboardHistory({
-    spawn: require('child_process').spawn,
-    file: path.join(app.getPath('userData'), 'clipboard.json'),
-    storage: safeStorage,
-    // A picture's thumbnail (480 wide at most), decoded out of this process: a sandboxed page of its own.
-    thumbnail: (bytes, type) => (_clipboardPictures ??= createPictureDecoder({ session, WebContentsView, nativeImage })).thumbnail(bytes, type),
-    onChange: () => { if (_clipboardShown) _toShell('flyout', { type: 'clipboard', data: _clipboard.view() }); },
-    warn: message => console.warn(message),
-  });
-  return _clipboard;
-}
-function _closeClipboard(focus) {
-  _clipboardShown = false;
-  _toShell('flyout', { type: 'hide' });
-  _shell?.hideFlyout(focus);
-}
-function _toggleClipboard() {
-  if (!_shell) return;
-  const { flyout, screen } = _shell.state();
-  if (_clipboardShown && flyout.shown) { _closeClipboard('back'); return; }
-  if (!screen) return;
-  _clipboardShown = true;
-  _toShell('flyout', { type: 'show', kind: 'clipboard', data: _clipboardHistory().view() });
-  _shell.showFlyout({ anchor: screen.width - 8, align: 'right' });
-}
-/** Where a chosen item is pasted: the window that had the keyboard before the flyout, unless it's one of the shell's own. */
-function _pasteTarget(address) {
-  const window = address && _windows?.list().find(item => item.address === address);
-  if (!window) return null;
-  if (window.kind === 'atmos' && Object.values(SHELL_TITLES).includes(window.title)) return null;
-  const keys = pasteKeys(window);
-  return keys ? { address: window.address, keys } : null;
-}
-_page.handle('clipboard:paste', [ROLE.shell], async (_event, id) => {
-  if (!_clipboardShown || !_shell || !_clipboard) return false;
-  const target = _pasteTarget(_shell.keyboardAfter('flyout'));
-  if (!await _clipboard.write(typeof id === 'string' ? id : '')) return false;
-  _closeClipboard('back');
-  if (target) setTimeout(() => { void _hyprEval(hyprLua.paste(target.address, target.keys)).catch(() => {}); }, _PASTE_DELAY_MS);
-  return true;
+// ── Clipboard history (system/clipboard/clipboard-main.cjs) ───────────────────
+// Super+V, drawn in the flyouts' window.
+const { history: _clipboardHistory, current: _clipboard, hidden: _clipboardHidden, toggle: _toggleClipboard } = createClipboardMain({
+  electron: { app, session, WebContentsView, nativeImage, safeStorage, clipboard }, page: _page, ROLE,
+  shell: () => _shell, windows: () => _windows, toShell: _toShell, hyprEval: _hyprEval,
 });
-// Text an extension copies just after you ran one of its commands (the command bar's Enter, a media
-// key): the page that hosts its frame asks, having checked the command was just run (extension-bridge.js
-// commandCopyAllowed). Atmos's own pages only (a frame never reaches ipc); text only, at most 1 MB.
-_page.handle('clipboard:command-copy', [ROLE.desktop, ROLE.background, ROLE.panel], (_event, text) => {
-  if (typeof text !== 'string' || text.length > 1024 * 1024) return false;
-  clipboard.writeText(text);
-  return true;
-});
-_page.handle('clipboard:pin', [ROLE.shell], (_event, id, on) => _clipboard?.pin(typeof id === 'string' ? id : '', on === true) ?? false);
-_page.handle('clipboard:remove', [ROLE.shell], (_event, id) => _clipboard?.remove(typeof id === 'string' ? id : '') ?? false);
-_page.handle('clipboard:clear', [ROLE.shell, ROLE.desktop], () => _clipboard?.clear() ?? false);
-// On or off: the flyout's Turn on, Settings → Desktop's switch (off forgets the history, keeps the pinned).
-_page.handle('clipboard:set-on', [ROLE.shell, ROLE.desktop], (_event, on) => ({ ok: true, on: _clipboardHistory().setOn(on === true) }));
-_page.handle('clipboard:state', [ROLE.desktop], () => ({ available: !!_shell, on: _clipboardHistory().isOn(), count: _clipboard?.count() ?? 0,
-  forget: _clipboardHistory().forget(), forgetChoices: Object.keys(FORGET_CHOICES) }));
-// How long it keeps each (Settings → Desktop → Clipboard): clipboard-history.cjs takes only its own choices.
-_page.handle('clipboard:set-forget', [ROLE.desktop], (_event, forget) => ({ ok: true, forget: _clipboardHistory().setForget(forget) }));
+
+// ── What else the shell's windows ask ─────────────────────────────────────────
 // The command bar's window, done showing what a command did (a flash): away, the keyboard left where it is.
 _page.handle('bar:hide', [ROLE.shell], () => _shell?.hideBar('none') ?? null);
 // A shell window as it starts: what the desktop last said.
@@ -1466,191 +1080,17 @@ _page.handle('taskbar:place', [ROLE.shell], (_event, patch) => _shell?.taskbar({
   ...(Number.isFinite(patch?.grow) ? { grow: patch.grow } : {}),
 }) ?? null);
 
-// ── The background window and the relay (frame-relay.cjs) ─────────────────────
-// In the Atmos session with the shell's windows, a hidden window holds the
-// boot frames of services and sandboxed extensions, and Location's hub.
-// What one window's frames ask of another goes through the relay: only its
-// kinds, a caller the sending window may speak for, to the window holding
-// the target, the reply from that window only.
-let _background = null;
-let _backgroundQuitting = false;
-// Which extensions' boot frames the background window holds (4c): in the
-// Atmos session with the shell's windows, every service's and every
-// sandboxed one's, and those that say so ("runsIn": "background"). Wallpaper reaches
-// the other windows as plain data (6b). A sandboxed
-// extension can't use background(). Decided once, at start: one approved
-// later runs in the desktop window until the next start.
-let _backgroundRefs = null;
-function _bootFrameHome(entry) {
-  if (!_shellMode) return 'desktop';
-  if (entry.access === 'sandboxed' || entry.kind === 'service') return 'background';
-  return _surfaceOf(entry, 'boot')?.runsIn === 'background' ? 'background' : 'desktop';
-}
-function _backgroundExtensions() {
-  if (!_shellMode || !_trust) return [];
-  if (_backgroundRefs) return _backgroundRefs;
-  _backgroundRefs = _framedEntries().filter(entry => {
-    if (_bootFrameHome(entry) !== 'background') return false;
-    try { return frames.describeContributions(entry, _filesOf(entry)).some(item => item.surface === 'boot'); }
-    catch { return false; }
-  }).map(entry => refOf(entry));
-  return _backgroundRefs;
-}
-/** The apps whose boot frames their own windows hold (step 6: Atmos Browser's), in the Atmos session with the shell's windows. */
-function _appExtensions() {
-  if (!_panelWindows) return [];
-  return [..._panelWindowSpecs().values()].filter(spec => spec.resident && spec.ref).map(spec => spec.ref);
-}
-// The desktop window asks which boot frames are another window's (it starts the others).
-_page.handle('frames:elsewhere', [ROLE.desktop], () => [..._backgroundExtensions(), ..._appExtensions()]);
-
-// Made as Atmos starts when an extension's boot frame lives there, else only once something is asked of it.
-function _startBackgroundHost() {
-  if (!_shellMode || _background || _backgroundQuitting) return;
-  const win = new BrowserWindow({
-    show: false, width: 800, height: 600, title: 'Atmos Background', skipTaskbar: true,
-    webPreferences: {
-      preload: path.join(__dirname, 'preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false,
-      webviewTag: false, spellcheck: false, backgroundThrottling: false, defaultFontFamily: _fontDefaults(),
-    },
-  });
-  // It speaks for the extensions whose boot frames it holds, and no other.
-  _roles.assign(win.webContents, { role: ROLE.background, extensions: _backgroundExtensions() });
-  win.on('page-title-updated', event => event.preventDefault());
-  // What its page and boot frames say, in the session's log (atmos-run).
-  win.webContents.on('console-message', (...args) => {
-    const details = args[0] && typeof args[0] === 'object' && 'message' in args[0] ? args[0] : null;
-    console.log('[background]', details ? details.message : args[2]);
-  });
-  void win.loadURL('atmos-app://local/background.html');
-  _background = win;
-  const contents = win.webContents;
-  win.on('closed', () => {
-    _relay.windowGone(contents);
-    if (_background === win) _background = null;
-    // Gone (a crash): another in a moment, if it held any.
-    if (_backgroundExtensions().length) setTimeout(_startBackgroundHost, 1000);
-  });
-}
-app.on('will-quit', () => { _backgroundQuitting = true; });
-/**
- * Once a window's page has loaded (its listeners are there): what's sent
- * before then waits. Its own page only: a frame in it still loading (a panel
- * just shown) is no reason to wait, and no load of the page would end it.
- */
-// What waits for each window's page, in order: one listener a window, not
-// one a message. A load that fails (or a window gone) drops what waited, so
-// it never goes to a later page that didn't ask for it; the relay's own
-// timeouts answer the callers.
-const _waitingForLoad = new Map(); // webContents -> [send]
-const _WAITING_MAX = 2000;
-function _whenLoaded(contents, send) {
-  if (!contents.isLoadingMainFrame()) { send(); return; }
-  let waiting = _waitingForLoad.get(contents);
-  if (!waiting) {
-    waiting = [];
-    _waitingForLoad.set(contents, waiting);
-    const done = sendAll => {
-      contents.removeListener('did-finish-load', finished);
-      contents.removeListener('did-fail-load', failed);
-      contents.removeListener('destroyed', gone);
-      const queued = _waitingForLoad.get(contents) || [];
-      _waitingForLoad.delete(contents);
-      if (sendAll && !contents.isDestroyed()) for (const item of queued) item();
-    };
-    const finished = () => done(true);
-    const failed = (_event, code, _description, _url, isMainFrame) => {
-      if (!isMainFrame || code === -3) return; // a frame's, or an aborted load another replaces
-      console.warn(`[main] a window's page failed to load (${code}): ${(_waitingForLoad.get(contents) || []).length} messages for it dropped`);
-      done(false);
-    };
-    const gone = () => done(false);
-    contents.on('did-finish-load', finished);
-    contents.on('did-fail-load', failed);
-    contents.once('destroyed', gone);
-  }
-  if (waiting.length >= _WAITING_MAX) { console.warn('[main] too many messages waiting for a window to load: one dropped'); return; }
-  waiting.push(send);
-}
-const _backgroundContents = () => { _startBackgroundHost(); return _backgroundNow(); };
-const _backgroundNow = () => (_background && !_background.isDestroyed() ? _background.webContents : null);
-const _relay = createFrameRelay({
-  roles: _roles,
-  // Where each target lives: the Location hub in the background window
-  // (4b), with the boot frames it holds (4c): their services, commands and
-  // keys. Every extension's state and panel, and the other hubs, are the
-  // desktop window's. A ping may name either window.
-  // An app's own window (step 6: Atmos Browser's) holds its boot frame: its
-  // services, commands and keys go there.
-  homeOf: (target, kind) => {
-    const desktop = _roles.contentsOf([ROLE.desktop])[0] || null;
-    if (target === 'window:background' || target === 'hub:location') return _backgroundContents();
-    // An extension's state is the desktop window's.
-    if (target === 'window:desktop' || kind === 'state' || kind === 'panel' || kind === 'hub') return desktop;
-    if (_appExtensions().includes(target)) return _panelWindows?.contentsFor(target) ?? null;
-    return _backgroundExtensions().includes(target) ? _backgroundContents() : desktop;
-  },
-  send: (contents, message, how = 'request') => _whenLoaded(contents, () => contents.send(how === 'push' ? 'frames:push' : 'frames:relay', message)),
-  // The windows that hold extension frames.
-  pushTargets: () => _roles.contentsOf([ROLE.desktop, ROLE.background, ROLE.panel]),
-  // A hub op that needs a service (Wallpaper, Location's
-  // reads), and a hub's value (Location's): only for an extension that
-  // declares it.
-  mayUse: (ref, service) => {
-    const entry = _framedEntries().find(item => refOf(item) === ref);
-    if (!entry) return false;
-    const invokes = _trust?.get(entry)?.permissions.invokes || entry.manifest?.permissions?.invokes || [];
-    return invokes.includes(service);
-  },
-  // A method another extension exposed: running, declared and shared with it, as its bridge checks.
-  authorizeCall: (ref, target, method) => _described.invokes.authorizeCall(ref, target, method),
-  // What Atmos's page saved before the extension had state of its own: an
-  // one with full access's, for the namespaces it declares, as its bridge checks.
-  mayReadLegacy: (ref, namespace) => {
-    const entry = _framedEntries().find(item => refOf(item) === ref);
-    const declared = entry?.manifest?.legacyStorage?.state;
-    return !!entry && entry.access !== 'sandboxed' && Array.isArray(declared) && declared.includes(namespace);
-  },
+// ── The background window and the relay (system/extensions/background-main.cjs) ──
+// The hidden window that runs extensions' boot frames, and what one window's frames ask of another.
+const { backgroundExtensions: _backgroundExtensions, startBackgroundHost: _startBackgroundHost, relay: _relay } = createBackgroundMain({
+  electron: { app, BrowserWindow }, page: _page, roles: _roles, ROLE, coreDir: __dirname, frames,
+  shellMode: () => _shellMode, trust: () => _trust, panelWindows: () => _panelWindows, fontDefaults: () => _fontDefaults(),
+  framedEntries: _framedEntries, filesOf: _filesOf, described: _described, surfaceOf: _surfaceOf, panelWindowSpecs: _panelWindowSpecs,
 });
-_page.handle('frames:relay', [ROLE.desktop, ROLE.background, ROLE.panel], (event, message) => _relay.request(event, message));
-_page.on('frames:relay-reply', [ROLE.desktop, ROLE.background, ROLE.panel], (event, message) => { _relay.reply(event, message); });
-// Each topic says which roles may push it (frame-relay.cjs PUSH_TOPICS).
-_page.on('frames:push', [ROLE.desktop, ROLE.background, ROLE.panel], (event, message) => { _relay.push(event, message); });
 
-// ── Apps (desktop-entries.cjs) ────────────────────────────────────────────────
-// The installed apps, for the command bar: typed by name, started by Core
-// only (no extension reaches these). On Hyprland, Hyprland starts them
-// (gtk-launch, hypr.cjs launchApp): Hyprland's child, so it outlives Atmos,
-// placed by its rules (floating; a game on workspace 3). Elsewhere on Linux, a
-// detached gtk-launch.
-let _apps = null;
-const _appCatalog = () => (_apps ??= createAppCatalog());
-_page.handle('apps:list', [ROLE.desktop], () => _appCatalog().list());
-_page.handle('apps:launch', [ROLE.desktop], (_event, id) => _launchApp(id));
-/** An installed app started: { ok } or { ok: false, error }. The command bar's, and a pinned app's on the taskbar. */
-async function _launchApp(id) {
-  if (!_appCatalog().has(id)) return { ok: false, error: 'That app isn\u2019t installed' };
-  if (process.env.HYPRLAND_INSTANCE_SIGNATURE) {
-    try {
-      const answer = await _hyprEval(hyprLua.launchApp(id));
-      return answer === 'ok' ? { ok: true } : { ok: false, error: answer || 'Hyprland didn\u2019t start it' };
-    } catch (error) {
-      return { ok: false, error: error.message || 'Hyprland didn\u2019t start it' };
-    }
-  }
-  // Started, or why not: a missing gtk-launch (Debian's libgtk-3-bin) comes
-  // as an 'error' event after spawn returns, never a throw.
-  return new Promise(resolve => {
-    try {
-      const { spawn } = require('child_process');
-      const child = spawn('/usr/bin/gtk-launch', [id], { detached: true, stdio: 'ignore' });
-      child.once('error', error => resolve({ ok: false, error: error.code === 'ENOENT' ? 'gtk-launch isn\u2019t installed' : error.message }));
-      child.once('spawn', () => { child.unref(); resolve({ ok: true }); });
-    } catch (error) {
-      resolve({ ok: false, error: error.message });
-    }
-  });
-}
+// ── Apps (system/apps/apps-main.cjs) ─────────────────────────────────────────
+// The installed apps, for the command bar, the taskbar and Files, and starting one.
+const { catalog: _appCatalog, launch: _launchApp } = createAppsMain({ page: _page, ROLE, hyprEval: _hyprEval });
 
 /** A program's end: { code, stdout, stderr }, `input` written to it first. */
 function _runProgram(file, args, { input = null } = {}) {
@@ -1668,227 +1108,23 @@ function _runProgram(file, args, { input = null } = {}) {
   });
 }
 
-// The snipping tool's overlay (the shell's "Atmos Snip" window, js/shell/snip.js): the frozen frame sent to it,
-// shown once it says it's drawn, and the choice it sends back (in the screen's points), or none.
-let _snipPick = null; // { token, resolve, timer }
-let _snipToken = 0;
-const _snipOverlay = {
-  available: () => !!_shell?.openSnip,
-  // Its window made with the first snip of a login, while the screen is being taken, and kept.
-  open: () => void _shell?.openSnip(),
-  pick: async ({ frame, rects, mode, scale }) => {
-    const contents = await _snipPageReady();
-    if (!contents) return null;
-    return new Promise(resolve => {
-      if (_snipPick) { clearTimeout(_snipPick.timer); _snipPick.resolve(null); }
-      const token = ++_snipToken;
-      // Not drawn within 4 s (its page gone): given up, nothing chosen.
-      const timer = setTimeout(() => { if (_snipPick?.token === token) _snipDone(token, null); }, 4000);
-      _snipPick = { token, resolve, timer, drawn: false };
-      contents.send('snip:frame', { token, mode, scale, width: frame.width, height: frame.height, rgb: frame.rgb, rects });
-    });
-  },
-};
-let _snipPage = null; // the snip's page, once it listens
-_page.handle('snip:ready', [ROLE.shell], event => { _snipPage = event.sender; return true; });
-// The picture just taken, above your windows (js/shell/shot.js), or null: { id }. Its page says once it's drawn, looked at, or gone.
-let _shot = null;
-async function _showShot(shot) {
-  if (!_shell?.openSnip) return false;
-  _shot = { id: shot.id };
-  _shell.openSnip();
-  const contents = await _snipPageReady();
-  if (_shot?.id !== shot.id) return true; // another snip meanwhile
-  if (!contents) { _shot = null; return false; }
-  contents.send('snip:shot', shot);
-  return true;
-}
-_page.handle('snip:shot', [ROLE.shell], (_event, id, what, width, height) => {
-  if (!_shot || _shot.id !== id) return false;
-  if (what === 'card') return _shell?.showShot({ width, height }) ?? false;
-  if (what === 'view') return _shell?.showSnip() ?? false;
-  const hidden = _shell?.hideShot() ?? false;
-  if (what === 'gone') _shot = null;
-  return hidden; // 'away': its viewer is coming
+// ── The snipping tool (system/snip/snip-main.cjs) ────────────────────────────
+// A screenshot, its overlay and the picture just taken.
+const { takeScreenshot: _takeScreenshot } = createSnipMain({
+  electron: { app, BrowserWindow, nativeImage }, page: _page, ROLE, shell: () => _shell, runProgram: _runProgram, hyprEval: _hyprEval,
 });
-// Notifications (extensions' atmos.notifications, and other apps') are on the taskbar (taskbar-slots.cjs NOTICE): a small
-// picture, its title and whose it is; what it says once you click it. One whose time is up rests there, faint.
-function _presentNotification({ title, from, picture, kind, extensionId, silent, resting, body, read, icon = null }) {
-  const entry = kind && _catalog.find(kind === 'plugin' ? 'plugins' : 'services', extensionId);
-  _taskbarSlots().notify({
-    text: title, sub: read ? body : from, read: read === true, title: [title, from].filter(Boolean).join(' \u00b7 '), dim: resting === true,
-    image: picture, icon: entry ? _panels.panelIconOf(entry, _panels.panelOf(entry)) : icon,
-  });
-  if (silent || resting || read || _extensionPreferences?.notificationSound() !== true) return;
-  for (const contents of _roles.contentsOf([ROLE.shell, ROLE.desktop])) contents.send('shell:message', 'notification-sound', null); // the page with the taskbar plays it
-}
-function _dismissNotification() { _taskbarSlots().notify(null); }
-/** Other apps' notifications (Discord's, a website's): in the same place. */
-const _appNotifications = createAppNotifications({
-  helper: app.isPackaged ? '/usr/lib/atmos/atmos-notifications' : path.join(__dirname, '../linux/programs/atmos-notifications'),
-  queue: () => _extensionAsks.notifications, appCatalog: () => _appCatalog(),
-  windows: () => (_windows?.list() || []).filter(item => item.kind === 'native'),
-  bringForward: address => _shell?.bringForward(address),
-  browser: () => { for (const [panel, spec] of _panelWindowSpecs()) if (spec.web) return { panel, name: spec.label, icon: spec.icon }; return null; },
-  openPanel: id => void _panelWindows?.open(id),
-});
-app.on('will-quit', () => _appNotifications.stop());
-/** The last picture's card away before the screen's taken again, and off it: a frame or two. */
-async function _endShot() {
-  if (!_shot) return;
-  _shot = null;
-  _shell?.snipContents()?.send('snip:shot', null);
-  if (_shell?.hideShot()) await new Promise(resolve => setTimeout(resolve, 50));
-}
-// The snip's page once it listens and Hyprland lists its window; null if that takes over 4 s.
-async function _snipPageReady() {
-  for (const until = Date.now() + 4000; Date.now() < until; await new Promise(resolve => setTimeout(resolve, 10))) {
-    const contents = _shell?.snipContents();
-    if (contents && _snipPage === contents && _shell.snipReady()) return contents;
-  }
-  console.warn(`[shell] the snip\u2019s window wasn\u2019t ready in 4 s`);
-  return null;
-}
-function _snipDone(token, rect) {
-  if (!_snipPick || _snipPick.token !== token) return false;
-  const { resolve, timer } = _snipPick;
-  _snipPick = null;
-  clearTimeout(timer);
-  const n = value => Number(value);
-  const ok = rect && typeof rect === 'object' && [rect.x, rect.y, rect.width, rect.height].every(value => Number.isFinite(n(value)) && Math.abs(n(value)) < 100000) && n(rect.width) >= 1 && n(rect.height) >= 1;
-  _shell?.hideSnip();
-  resolve(ok ? { x: n(rect.x), y: n(rect.y), width: n(rect.width), height: n(rect.height) } : null);
-  return true;
-}
-_page.handle('snip:drawn', [ROLE.shell], (_event, token) => {
-  if (!_snipPick || _snipPick.token !== token || _snipPick.drawn) return false;
-  _snipPick.drawn = true;
-  clearTimeout(_snipPick.timer);
-  _shell?.showSnip();
-  return true;
-});
-_page.handle('snip:pick', [ROLE.shell], (_event, token, rect) => _snipDone(token, rect));
-/** grim's capture of the whole screen as raw pixels (PPM): { width, height, rgb }, or null. */
-function _grabScreen() {
-  return new Promise(resolve => {
-    const { spawn } = require('child_process');
-    let child;
-    try { child = spawn('/usr/bin/grim', ['-t', 'ppm', '-'], { stdio: ['ignore', 'pipe', 'ignore'] }); }
-    catch { resolve(null); return; }
-    const parts = [];
-    let size = 0;
-    child.stdout.on('data', chunk => { size += chunk.length; if (size <= 256 * 1024 * 1024) parts.push(chunk); });
-    child.on('error', () => resolve(null));
-    child.on('close', code => resolve(code === 0 ? parsePpm(Buffer.concat(parts)) : null));
-  });
-}
-// The crop's PNG, made on worker threads (png-encode.cjs): on the clipboard only once it's made, and never held here.
-async function _encodeCrop(frame, rect) {
-  try { return await encodePngOnWorkers(cropRgb(frame, rect), rect.width, rect.height); }
-  catch (error) { throw new Error(`the screenshot couldn\u2019t be encoded: ${error?.message || error}`); }
-}
 
-function _screenshotter() {
-  if (_snip) return _snip;
-  const { spawn } = require('child_process');
-  _snip = createSnip({
-    // The session's own overlay: one capture, raw, chosen from on Atmos's window.
-    grab: _grabScreen, // a notification on screen is in the picture, and stays: the overlay shows the same
-    overlay: _snipOverlay,
-    encodeCrop: _encodeCrop,
-    write: (file, bytes) => fs.promises.writeFile(file, bytes),
-    home: app.getPath('home'),
-    run: _runProgram,
-    // Hyprland paints software cursors into the screen: hidden for a capture. On the request socket (18 Nov), not a
-    // hyprctl process: showing it again comes between the frame taken and the overlay shown.
-    cursor: visible => _hyprEval(hyprLua.cursorVisible(visible === true)).catch(() => null),
-    exists: file => fs.existsSync(file),
-    mkdir: dir => fs.mkdirSync(dir, { recursive: true }),
-    sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
-    // wl-copy stays behind to hand the picture over; its first process ends once it has it.
-    copy: file => new Promise((resolve, reject) => {
-      const input = fs.openSync(file, 'r');
-      // The picture's descriptor is closed however it ends (wl-copy missing too).
-      let open = true;
-      const close = () => { if (open) { open = false; try { fs.closeSync(input); } catch { /* gone */ } } };
-      try {
-        const child = spawn('/usr/bin/wl-copy', ['-t', 'image/png'], { stdio: [input, 'ignore', 'ignore'] });
-        child.on('error', error => { close(); reject(error); });
-        child.on('exit', code => { close(); code === 0 ? resolve() : reject(new Error(`wl-copy ${code}`)); });
-      } catch (error) {
-        close();
-        reject(error);
-      }
-    }),
-  });
-  return _snip;
-}
+// ── Notifications (system/shell/notifications-main.cjs) ──────────────────────
+// Shown on the taskbar: extensions' and other apps'.
+const { present: _presentNotification, dismiss: _dismissNotification, appNotifications: _appNotifications } = createNotificationsMain({
+  electron: { app }, roles: _roles, ROLE, coreDir: __dirname, catalog: _catalog, extensionAsks: _extensionAsks, extensionPreferences: () => _extensionPreferences,
+  taskbarSlots: _taskbarSlots, panels: _panels, panelWindowSpecs: _panelWindowSpecs, panelWindows: () => _panelWindows,
+  appCatalog: _appCatalog, shell: () => _shell, windows: () => _windows,
+});
 
-/** Take one (region, window or screen), then its picture above your windows; without the shell's windows, a toast in the page. */
-async function _takeScreenshot(win, mode, { cursorHidden = false } = {}) {
-  const send = (...args) => { if (!win.isDestroyed()) win.webContents.send(...args); };
-  const began = performance.now();
-  try {
-    await _endShot();
-    const result = await _screenshotter().capture(mode, { cursorHidden });
-    if (result.cancelled) return result;
-    const id = ++_screenshotId;
-    _screenshots.set(id, result.file);
-    if (_screenshots.size > 20) _screenshots.delete(_screenshots.keys().next().value);
-    const image = nativeImage.createFromPath(result.file);
-    const { width, height } = image.getSize();
-    const thumbScale = Math.min(1, 720 / width, 440 / height);
-    const thumb = image.resize({ width: Math.max(1, Math.round(width * thumbScale)), height: Math.max(1, Math.round(height * thumbScale)), quality: 'best' }).toDataURL();
-    const shot = { id, name: result.name, width, height, thumb };
-    if (!(await _showShot(shot))) send('snip:done', shot);
-    return { ok: true, name: result.name };
-  } catch (error) {
-    send('snip:error', String(error?.message || error));
-    return { ok: false, error: String(error?.message || error) };
-  } finally {
-    console.log(`[snip] ${mode} over in ${Math.round(performance.now() - began)} ms`);
-  }
-}
-
-// The screen recorder (recording.cjs; linux/programs/atmos-record does the recording): Settings → Desktop → Recording's
-// size, bitrate and limit (recording.conf in Atmos's folder), and `record` in the launcher. Super+Shift+R is the compositor's.
-let _recording = null;
-function _recorder() {
-  _recording ??= createRecording({ file: path.join(app.getPath('userData'), 'recording.conf'), run: _runProgram });
-  return _recording;
-}
-_page.handle('recording:get', [ROLE.desktop], async () => {
-  return { ok: true, ..._recorder().get(), ...(await _recorder().status()) };
-});
-_page.handle('recording:set', [ROLE.desktop], (_event, change) => {
-  try { return { ok: true, ..._recorder().set({ size: change?.size, bitrate: change?.bitrate, limit: change?.limit }) }; }
-  catch (error) { return { ok: false, error: error.message }; }
-});
-_page.handle('recording:toggle', [ROLE.desktop, ROLE.shell], () => {
-  return _recorder().toggle();
-});
-// A recording running is shown on the taskbar (taskbar-tray.js): its time and size, a click stops it. Followed from
-// atmos-record's run folder, whoever started it (Super+Shift+R, the launcher, a terminal).
-let _recordingWatch = null;
-function _recordingState() {
-  _recordingWatch ??= watchRecording(path.join(process.env.XDG_RUNTIME_DIR || '/tmp', 'atmos-record'), state => {
-    const shown = { recording: state.recording, started: state.started ?? null, bytes: state.bytes ?? null };
-    for (const contents of _roles.contentsOf([ROLE.desktop, ROLE.shell])) contents.send('recording:changed', shown);
-  });
-  const state = _recordingWatch.state();
-  return { recording: state.recording, started: state.started ?? null, bytes: state.bytes ?? null };
-}
-_page.handle('recording:state', [ROLE.desktop, ROLE.shell], () => _recordingState());
-app.whenReady().then(() => _recordingState());
-_page.handle('snip:run', [ROLE.desktop], (event, mode) => {
-  const win = BrowserWindow.fromWebContents(event.sender);
-  return win ? _takeScreenshot(win, ['region', 'window', 'screen'].includes(mode) ? mode : 'region') : { ok: false };
-});
-// The picture itself, for Atmos's viewer (Open): only one of the last few taken.
-_page.handle('snip:image', [ROLE.desktop, ROLE.shell], (_event, id) => {
-  const file = _screenshots.get(Number(id));
-  try { return file ? fs.readFileSync(file) : null; } catch { return null; }
-});
+// ── The screen recorder (system/snip/recording-main.cjs) ─────────────────────
+// Its settings, starting and stopping it, and one running told to the taskbar.
+createRecordingMain({ electron: { app }, page: _page, roles: _roles, ROLE, runProgram: _runProgram });
 
 // ── Devices (system/devices/devices-main.cjs) ───────────────────────────────
 // The screen's scale, the pointer, the keyboard, sound, Wi-Fi, Bluetooth, power and brightness.
@@ -1960,235 +1196,28 @@ _page.handle('shell:restack', [ROLE.desktop], () => _restackWindows());
 const _order = createOrder({ hyprEval: _hyprEval });
 _page.handle('shell:order-windows', [ROLE.desktop], (_event, undo) => (undo === true ? _order.undo() : _order.order()));
 
-// ── Web hardening ─────────────────────────────────────────────────────────────
-// The Atmos window's page is always atmos-app://local/: it never navigates
-// away. Links and window.open() to the web from it and from extension frames
-// open in the user's browser (or in Atmos Browser, when the user turned that
-// on); everything else is refused. Browser permissions (location,
-// notifications, camera...) are granted only to the Atmos page and frame
-// origins, and only those some active extension declares in extension.json
-// "permissions.browser".
-//
-// The one exception is the web engine an extension brings (web-seat.cjs): web
-// pages in <webview>s that only its layer in the Atmos page attaches, in
-// sessions of their own (never Atmos's), under its policy instead of this one.
-// The guard itself (what may navigate where): app-navigation.cjs.
-
-// shell.openExternal goes through Atmos Browser first (see _web.routeShell).
-function _openExternally(url) {
-  try {
-    // A mailto: keeps only its address, subject and body fields (no attach=).
-    // shell.openExternal's promise rejects when xdg-open fails: said, not unhandled.
-    if (mayOpenExternally(url)) shell.openExternal(links.safeMailto(url)).catch(error => console.warn('[main] could not open', url, error?.message || error));
-    else console.warn('[main] refused to open', url);
-  } catch {
-    console.warn('[main] refused to open', url);
-  }
-}
-
-/** An active extension with full access declaring "web": true ("plugin:<id>"). */
-function _isWebExtension(ref) {
-  const entry = typeof ref === 'string' ? _entryOf(ref) : null;
-  return !!entry && entry.access !== 'sandboxed' && _isActive(entry) && _trust?.get(entry)?.permissions.web === true;
-}
-
-/**
- * The frame directly inside the Atmos page that `frame` is in (an
- * extension's frame, whatever frame of its own has the keyboard), or null
- * when it's the Atmos page itself.
- */
-function _topFrameOf(frame, mainFrame) {
-  // Frames are compared by their node in the frame tree (Electron may hand
-  // out a new WebFrameMain object for the same frame).
-  const same = (a, b) => !!a && !!b && a.frameTreeNodeId === b.frameTreeNodeId;
-  let current = frame;
-  while (current?.parent && !same(current.parent, mainFrame)) current = current.parent;
-  return current && !same(current, mainFrame) && same(current.parent, mainFrame) ? current : null;
-}
-
-/** Atmos's page again, the browser's pages closing first, as Chrome closes a tab (the engine's closePages). */
-function _reloadAtmos(win) {
-  // A newer Atmos installed since this one started: it starts again (in the
-  // session, exit 75 and atmos-run does), rather than reloading the old one's page.
-  if (fileReplaced(_startedFrom, _installed())) {
-    console.log('[main] a newer Atmos is installed: starting it');
-    _relaunchAtmos();
-    app.quit();
-    return;
-  }
-  void _web.closePages(win.webContents).finally(() => { if (!win.isDestroyed()) win.webContents.reload(); });
-}
-
-// Atmos's theme is light or dark everywhere: web pages (prefers-color-scheme),
-// extension frames and the system's own dialogs follow it (appearance.js sends it whenever the theme changes). With it, the
-// theme's workspace colour ("r,g,b") becomes the window's own background,
-// what shows before the page paints and at its edges while it resizes.
-_page.on('appearance:color-scheme', [ROLE.desktop], (event, scheme, workspace) => {
-  if (scheme === 'light' || scheme === 'dark') nativeTheme.themeSource = scheme;
-  const rgb = /^(\d{1,3}),(\d{1,3}),(\d{1,3})$/.exec(String(workspace ?? '').replace(/\s+/g, ''))?.slice(1).map(Number);
-  const win = BrowserWindow.fromWebContents(event.sender);
-  if (!rgb || rgb.some(value => value > 255) || !win || win.isDestroyed()) return;
-  // Sent with every appearance change (a slider dragged): set only a new colour.
-  const colour = `#${rgb.map(value => value.toString(16).padStart(2, '0')).join('')}`;
-  if (win.getBackgroundColor().toLowerCase() !== colour) win.setBackgroundColor(colour);
-});
-
-_page.on('atmos:reload', [ROLE.desktop], event => {
-  const win = BrowserWindow.fromWebContents(event.sender);
-  if (win && !win.isDestroyed()) _reloadAtmos(win);
-});
-
-/** Whether a frame of the Atmos window is one of a web extension's (its panel, say). */
-function _isWebExtensionFrame(frame) {
-  const origin = frame?.origin;
-  if (!origin || !origin.startsWith('atmos-ext://')) return false;
-  return _framedEntries().some(entry => frames.frameOrigin(entry) === origin && _isWebExtension(`${entry.kind}:${entry.id}`));
-}
-
-// Open on a browser download, on Linux: Atmos Files' opener (files-open.cjs
-// createOpener, as files-host.cjs makes it, with the same apps' environment),
-// made the first time.
-let _downloadOpener = null;
-function _openDownload(real, stat) {
-  const { execFile, spawn } = require('child_process');
-  _downloadOpener ??= createFileOpener({ execFile, spawn, env: filesAppEnv(terminalEnv(process.env, { version: app.getVersion() })), execFor: id => _appCatalog().execFor(id) });
-  return _downloadOpener.open(real, stat);
-}
-
-// Web pages: none of Atmos's own. The engine is an extension's (Atmos Browser's), plugged in as Atmos starts
-// (web-seat.cjs), with what it needs of Atmos here. Once in, every shell.openExternal in the main process (Core's and
-// main.cjs) gives it the link first, when the user asked for that.
-const _web = createWebSeat({ requireCore: name => require(path.join(__dirname, name)), options: {
-  app, session, net, BrowserWindow, WebContentsView, nativeImage, webContents, shell, ipcMain, utilityProcess, dialog,
-  isAppUrl: _isAppUrl,
-  userData: app.getPath('userData'),
-  isWebExtension: _isWebExtension,
-  // Which windows may hold web pages (<webview>) and drive them: Atmos's one
-  // window; in the Atmos session with the shell's windows, Atmos Browser's
-  // own (step 6), and no other.
-  mayHostWeb: contents => {
-    const record = _roles.ofContents(contents, _isAppUrl);
-    if (_panelWindows) return record?.role === ROLE.panel && _panelWindowSpecs().get(record.panel)?.web === true;
-    return record?.role === ROLE.desktop;
+// ── The web (system/web/web-main.cjs) ─────────────────────────────────────────
+// Where a page or a frame may go, links opened outside, and the web engine's seat. Made here, as this file loads:
+// before any session or window is.
+const {
+  web: _web, openExternally: _openExternally, isWebExtension: _isWebExtension,
+  topFrameOf: _topFrameOf, reloadAtmos: _reloadAtmos, isWebExtensionFrame: _isWebExtensionFrame,
+} = createWebMain({
+  electron: { app, BrowserWindow, nativeTheme, shell },
+  engineElectron: {
+    app, session, net, BrowserWindow, WebContentsView, nativeImage, webContents, shell, ipcMain, utilityProcess, dialog,
   },
-  actsFor: (event, ref) => _roles.actsFor(event, ref),
-  // Open on a finished download goes by what the file is, as Files' Open
-  // does: on Linux, xdg-open picks the app by its bytes alone.
-  openFile: _openDownload,
-  // Chromium's sandbox off: no page loads, and the web layer says why.
-  refuseWeb: _webRefusal,
-  // Set as Wallpaper on a page's image, and what its see-through parts become in a video (wallpaper-main.cjs).
-  setWallpaper: _wallpaper.fromPage, wallpaperBackground: _wallpaper.background,
-  // Unpackaged (the end-to-end check): --browser-downloads=<dir> saves
-  // downloads there without asking; --browser-filter-lists=<dir> takes the
-  // blocker's lists from <dir>/<id>.txt instead of downloading them.
-  testOptions: (() => {
-    const flag = name => (app.isPackaged ? null : process.argv.find(arg => arg.startsWith(`--${name}=`))?.slice(name.length + 3)) || null;
-    const options = {};
-    if (flag('browser-downloads')) options.downloadsDir = path.resolve(flag('browser-downloads'));
-    if (flag('browser-filter-lists')) options.filterLists = path.resolve(flag('browser-filter-lists'));
-    // --browser-memory-step-mb=<n>: 'memory' events every n MB instead of 2 GB.
-    if (Number(flag('browser-memory-step-mb')) > 0) options.memoryStepBytes = Number(flag('browser-memory-step-mb')) * 1024 * 1024;
-    return options;
-  })(),
-} });
-
-// Nothing here checks spelling, yet Chromium downloads a dictionary from Google on a profile's first start: off in every session.
-// Switched off alone comes too late (the download is queued as the session is made): no languages cancels it.
-app.on('session-created', made => { made.setSpellCheckerLanguages([]); made.setSpellCheckerEnabled(false); });
-app.on('web-contents-created', (_, contents) => {
-  if (contents.getType() === 'devtools') return;
-  // A page in Atmos Browser: the browser's policy, not the one below.
-  if (_web.isWebSession(contents.session)) { _web.applyPolicy(contents); return; }
-  guardContents(contents, {
-    openExternally: _openExternally,
-    attachWebview: (...args) => _web.attachWebview(...args),
-    openChild: _surfaceChild,
-  });
-  // Its hidden extensions aren't put to sleep while it plays sound (extension-frame-host.js).
-  contents.on('audio-state-changed', event => { if (!contents.isDestroyed()) contents.send('page:sound', event.audible === true); });
-  // No Bluetooth device for Atmos's own pages and frames: unanswered,
-  // Electron would pick the first one it finds (the browser's pages are
-  // answered by its engine).
-  contents.on('select-bluetooth-device', (event, _devices, callback) => { event.preventDefault(); callback(''); });
-  contents.on('did-create-window', (win, details) => _adoptSurface(contents, win, details?.frameName));
+  page: _page, roles: _roles, ROLE, coreDir: __dirname, frames,
+  entryOf: _entryOf, isActive: _isActive, trust: () => _trust, framedEntries: _framedEntries,
+  startedFrom: _startedFrom, installed: _installed, relaunchAtmos: _relaunchAtmos,
+  appCatalog: _appCatalog, panelWindows: () => _panelWindows, panelWindowSpecs: _panelWindowSpecs,
+  webRefusal: _webRefusal, wallpaper: _wallpaper, surfaceChild: _surfaceChild, adoptSurface: _adoptSurface,
 });
 
-// Location stays off until you press Detect (see location-gate.cjs): the
-// Location service's frame, and the Atmos page itself.
-let _locationOrigins = new Set([_APP_ORIGIN]);
-const _locationGate = createLocationGate({ gated: origin => _locationOrigins.has(origin) });
-_page.handle('location:allow-detect', [ROLE.desktop], event => {
-  // Only the Atmos page itself (not a frame inside it) opens the gate; it
-  // does so for the Location service after a click on its Detect button.
-  if (event.senderFrame !== event.sender.mainFrame || !_isAppUrl(event.senderFrame?.url)) return false;
-  _locationGate.open();
-  return true;
+// What Atmos's own pages and frames may use: location, MIDI, devices (system/web/permissions-main.cjs).
+const { installBrowserPermissions: _installBrowserPermissions } = createPermissionsMain({
+  electron: { session }, page: _page, roles: _roles, ROLE, frames, trust: () => _trust, surfaceWindows: _surfaceWindows,
 });
-
-// Atmos's own pages and frames never get a USB, HID or serial device, nor
-// pair over Bluetooth: no extension declares one, and a chooser left
-// unanswered could hand over the first device found. As the web engine does
-// for its sessions. Once, on the default session.
-let _devicesRefused = false;
-function _refuseDevices() {
-  if (_devicesRefused) return;
-  _devicesRefused = true;
-  const ses = session.defaultSession;
-  ses.setDevicePermissionHandler(() => false);
-  ses.setBluetoothPairingHandler?.((_details, callback) => callback({ confirmed: false }));
-  ses.on('select-hid-device', (event, _details, callback) => { event.preventDefault(); callback(); });
-  ses.on('select-serial-port', (event, _ports, _contents, callback) => { event.preventDefault(); callback(''); });
-  ses.on('select-usb-device', (event, _details, callback) => { event.preventDefault(); callback(); });
-}
-
-function _installBrowserPermissions(activeEntries) {
-  _refuseDevices();
-  // The Atmos page gets what page-runtime extensions declare; each frame
-  // origin gets what its own extension(s) declare.
-  const byOrigin = new Map([[_APP_ORIGIN, new Set(BASELINE_BROWSER)]]);
-  const midiRefs = new Set(); // the extensions declaring "midi"
-  _locationOrigins = new Set([_APP_ORIGIN]);
-  for (const entry of activeEntries) {
-    if (entry.kind === 'service' && entry.id === 'location' && entry.access !== 'sandboxed' && frames.resolveRuntime(entry) === 'frame') {
-      _locationOrigins.add(frames.frameOrigin(entry));
-    }
-    const origin = frames.resolveRuntime(entry) === 'frame' ? frames.frameOrigin(entry) : _APP_ORIGIN;
-    if (!byOrigin.has(origin)) byOrigin.set(origin, new Set(BASELINE_BROWSER));
-    for (const name of _trust.get(entry)?.permissions.browser || []) {
-      // atmos.midi: Atmos's own page opens MIDI (Chromium asks "midiSysex" whatever is
-      // asked for) and passes on channel messages; the frame never gets Web MIDI.
-      if (name === 'midi') { midiRefs.add(refOf(entry)); continue; }
-      byOrigin.get(origin).add(name);
-    }
-  }
-  // And only the page of a window that holds a frame of one: the desktop
-  // window (any extension's widgets, settings pages and panels), or a
-  // panel's or the background window speaking for one. Never the shell's
-  // windows, Files', the Terminal's or another extension's.
-  const midiWindow = contents => {
-    const record = midiRefs.size ? _roles.ofContents(contents, _isAppUrl) : null;
-    return !!record && (record.extensions === '*' || [...record.extensions].some(ref => midiRefs.has(ref)));
-  };
-  const allowedFor = url => byOrigin.get(_originOf(url)) || null;
-  const granted = (permission, url, contents) => (permission === 'midi' || permission === 'midiSysex'
-    ? _originOf(url) === _APP_ORIGIN && midiWindow(contents)
-    : allowedFor(url)?.has(permission) === true && _locationGate.allows(permission, _originOf(url)));
-  // The desktop page's own child windows (Settings') are
-  // about:blank in its origin: they ask as the page (surface-windows.cjs).
-  const asking = (contents, details, url) => (asksAsSurface(contents, details, _surfaceWindows.values()) ? `${_APP_ORIGIN}/` : url);
-  session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
-    const url = asking(contents, details, details?.requestingUrl || contents?.getURL?.());
-    const ok = granted(permission, url, contents);
-    if (!ok) console.warn(`[main] denied browser permission '${permission}' for ${_originOf(url)} (not declared)`);
-    callback(ok);
-  });
-  session.defaultSession.setPermissionCheckHandler((contents, permission, requestingOrigin, details) => (
-    granted(permission, asking(contents, details, requestingOrigin || contents?.getURL?.()), contents)
-  ));
-  for (const [origin, allowed] of byOrigin) console.log(`[main] browser permissions for ${origin}:`, [...allowed].join(', '));
-  if (midiRefs.size) console.log('[main] MIDI for the windows holding', [...midiRefs].join(', '));
-}
 
 // ── App lifecycle ─────────────────────────────────────────────────────────────
 /**
