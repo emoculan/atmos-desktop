@@ -39,6 +39,7 @@ const { createRecordingMain } = require('./system/snip/recording-main.cjs');
 const { createDevicesMain } = require('./system/devices/devices-main.cjs');
 const { createComputerMain } = require('./system/computer/computer-main.cjs');
 const { createPowerMain } = require('./system/computer/power-main.cjs');
+const { createLeaving } = require('./system/computer/leaving.cjs');
 const { readLuaReport, checkLuaReport } = require('./js/core/hyprland-lua-check.cjs');
 const { requestSocketPath, createHyprRequest } = require('./js/core/hypr-request.cjs');
 const { createShellState } = require('./js/core/shell-state.cjs');
@@ -49,7 +50,7 @@ const frames = require('./js/core/extension-frames.cjs');
 const { resolveContainedPath } = require('./js/core/path-security.cjs');
 const { WEB_SCHEME } = require('./js/core/web-seat.cjs');
 const { sandboxState, webRefusal, communityRefusal } = require('./js/core/chromium-sandbox.cjs');
-const { enableBlinkFeatures } = require('./js/core/blink-features.cjs');
+const { enableBlinkFeatures, disableFeatures } = require('./js/core/blink-features.cjs');
 const { fromAtmosPage, gated } = require('./js/core/ipc-gate.cjs');
 const { ROLE, createWindowRoles } = require('./js/core/window-roles.cjs');
 const { lua: hyprLua, HYPRCTL } = require('./js/core/hypr.cjs');
@@ -94,6 +95,8 @@ const _communityRefusal = communityRefusal(_sandbox);
 // A middle click scrolls, as on Windows (blink-features.cjs: Chromium has
 // autoscroll off on Linux), in Atmos's pages and Atmos Browser's alike.
 enableBlinkFeatures(app.commandLine);
+// Fonts stay files, not copies in memory (same file; goes with Electron 45).
+disableFeatures(app.commandLine);
 
 // A detached launch can outlive the terminal that supplied stdout.
 // Do not turn a diagnostic write to that closed pipe into an app crash.
@@ -243,7 +246,7 @@ function _registerAtmosAppProtocol() {
       // The shell's windows (shell-host.cjs): Atmos's own scripts and styles,
       // images as data: (apps' icons) or from extensions' folders (panels'
       // icons); no frames, no web pages, nothing fetched.
-      else if (page === 'shell.html') headers['Content-Security-Policy'] = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: atmos-ext:; font-src 'self' data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+      else if (page === 'shell.html') headers['Content-Security-Policy'] = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: atmos-ext:; media-src atmos-wallpaper:; font-src 'self' data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
       else if (/^(text\/html|application\/xhtml\+xml|image\/svg\+xml)\b/.test(headers['Content-Type'])) headers['Content-Security-Policy'] = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'";
       return new Response(buf, { status: 200, headers });
     } catch (e) {
@@ -362,10 +365,13 @@ function createWindow() {
       // A window's corners went square or round in Hyprland (maximised, snapped, back: hypr.cjs squareSignal):
       // the window list read again, so its page draws its edge for it (_windowLook.tellSquare).
       else if (command === 'square') void _windows?.resync();
+      else if (command === 'screens') _layOut();
       // Super+V: clipboard history, opened or closed (with the shell's windows only: it's drawn in one).
       else if (command === 'clipboard') _toggleClipboard();
       // Super+O: Order Windows, or back as they were.
       else if (command === 'order') _order.toggle().catch(error => console.warn('[order]', error.message));
+      // Super+E, Ctrl+Shift+Esc: opened as their names typed in the launcher are.
+      else if (command === 'files' || command === 'device-monitor') void _command.run(command.replace('-', ' '));
       // Ctrl+Alt+Delete: lock, sleep, restart, shut down or log out.
       else if (command === 'leave') void _openLeave();
       // Alt+F4 on the desktop: the same screen, Shut down lit.
@@ -375,6 +381,7 @@ function createWindow() {
         // keyboard (a pop-up window gives it back to Atmos first). With the
         // shell's windows the bar is a window of its own: nothing comes forward.
         if (!_shellMode && !win.isFocused()) win.focus();
+        _shell?.barOn(_screenNow);
         win.webContents.send('atmos:launcher');
       }
       else void _mediaKeys.press(command);
@@ -770,6 +777,9 @@ async function _hyprEvalOk(lua) {
   if (answer !== 'ok') throw new Error(answer || 'Hyprland refused it');
 }
 
+/** The shell and the work area for the main screen as it is now: its scale, its size, or another one chosen. */
+function _layOut() { void _shell?.relayout().then(() => _windowLook.tellWorkArea()); }
+
 /** `hyprctl monitors -j`'s text, on the same socket: starting hyprctl for it held this process 3 ms (23 Dec) as the launcher opened. */
 async function _hyprMonitors() {
   try {
@@ -787,21 +797,30 @@ const _lock = createLockMain({
 
 // ── Restarting, and the power commands (system/computer/power-main.cjs) ──────
 // Restarting Atmos, and lock, sleep, log out, restart and shut down.
-const { power: _power } = createPowerMain({
+// What would be lost, asked by every way out (leaving.cjs), and a line said over the taskbar.
+const _leaving = createLeaving({ sources: [() => _filesMain.losses(), () => _terminalLosses()] });
+const _say = text => {
+  if (!_shell) return false;
+  _toShell('bar', { type: 'flash', text, ms: 6000 });
+  _shell.showBar({ focus: false });
+  return true;
+};
+const { power: _power, held: _powerHeld } = createPowerMain({
   electron: { app }, page: _page, ROLE, relaunchAtmos: _relaunchAtmos, noRestart: () => { _sessionRestart = false; }, intro: () => _intro,
+  leaving: _leaving, say: _say,
 });
 
 // ── The Ctrl+Alt+Delete screen (system/shell/leave-main.cjs) ─────────────────
 const { open: _openLeave } = createLeaveMain({
-  electron: { app }, page: _page, ROLE, shell: () => _shell, switcher: () => _switcher, power: _power,
+  electron: { app }, page: _page, ROLE, shell: () => _shell, switcher: () => _switcher, power: _power, held: _powerHeld,
 });
 
 // ── The Terminal (system/terminal/terminal-main.cjs) ─────────────────────────
 // Its shells, whose each one is, and who may open one.
-const { runInTerminal: _runInTerminal, newTab: _newTerminalTab, focused: _terminalFocused } = createTerminalMain({
+const { runInTerminal: _runInTerminal, newTab: _newTerminalTab, focused: _terminalFocused, losses: _terminalLosses, holdClose: _holdTerminal } = createTerminalMain({
   electron: { app, clipboard, shell }, page: _page, roles: _roles, ROLE, desktopWindow: _desktopWindow, openFiles: folder => _openFiles(folder),
   panels: () => _panels, panelWindows: () => _panelWindows, shellMode: () => _shellMode,
-  shellCache: () => _shellCache, toShell: (topic, payload) => _toShell(topic, payload),
+  shellCache: () => _shellCache, toShell: (topic, payload) => _toShell(topic, payload), leaving: _leaving, say: _say,
 });
 
 // ── Atmos Files (system/files/host/files-main.cjs) ─────────────────────────────
@@ -874,20 +893,29 @@ function _startWindowModel() {
         return;
       }
       // A monitor back (turned on again at its button): the shell's windows left on no monitor are made again on it.
-      if (event.type === 'monitor') { if (event.change === 'added') void _shell?.monitorBack?.().catch(error => console.warn(`[shell] monitor back: ${error.message}`)); void _windows.resync(); return; }
+      // Added or gone, everything is laid out again: another may be the main one now.
+      if (event.type === 'screen') { _screenNow = event.output; return; }
+      if (event.type === 'monitor') {
+        void Promise.resolve(event.change === 'added' ? _shell?.monitorBack() : _shell?.monitorGone()).then(() => _windowLook.tellWorkArea())
+          .catch(error => console.warn(`[shell] monitor ${event.change}: ${error.message}`));
+        void _windows.resync();
+        return;
+      }
       _windows.onEvent(event);
     },
     onConnect: () => void _windows.resync(),
   });
   app.on('will-quit', () => { _windowEvents?.close(); _windows?.stop(); });
 }
-_page.handle('windows:list', [ROLE.desktop, ROLE.shell], () => (_windows ? _forPages(_withIcons(_windows.list()), { all: true }) : null));
+_page.handle('windows:list', [ROLE.desktop, ROLE.shell], () => (_windows ? _forPages(_onScreens(_withIcons(_windows.list())), { all: true }) : null));
 // Their icons sent once each, by id (window-icons.cjs; the preload puts them back).
 const _forPages = createWindowIcons();
+// Each with the screen it's on, by name, when that isn't the main one: a screen's taskbar has its own apps.
+const _onScreens = list => list.map(window => { const screen = _shell?.screenOf(window) ?? null; return screen ? { ...window, screen } : window; });
 /** The window list to the desktop and shell pages (windows:changed). */
 function _sendWindows(list) {
   _appNotifications.cameTo(list);
-  const shown = _forPages(_withIcons(list), { all: false });
+  const shown = _forPages(_onScreens(_withIcons(list)), { all: false });
   for (const contents of _roles.contentsOf([ROLE.desktop, ROLE.shell])) contents.send('windows:changed', shown);
 }
 // The app of a native window. A change of the windows asks for each window's twice (their icons, the apps open): the
@@ -923,6 +951,7 @@ function _withIcons(list) {
 // ── The shell's windows (system/shell/shell-main.cjs) ─────────────────────────
 // The taskbar, the launcher, Alt+Tab and the flyouts, and the apps' own windows: each file of theirs given what it needs.
 let _shell = null;
+let _screenNow = null; // the screen you're on, by name, once you've been on more than one
 // The panels' own windows (panel-window-host.cjs; step 5), with the shell's.
 let _panelWindows = null;
 const _shellCache = new Map(); // what the desktop window last told the shell, for a shell window that starts later
@@ -933,13 +962,14 @@ const _panels = createPanelWindowsMain({
   isActive: _isActive, filesOf: _filesOf, framedEntries: _framedEntries, isWebExtension: ref => _isWebExtension(ref), openFiles: _openFiles, filesMain: _filesMain,
   shell: () => _shell, windows: () => _windows, sendWindows: _sendWindows, toShell: (topic, payload) => _toShell(topic, payload), shellCache: _shellCache,
   slotsChanged: () => _slotsChanged(), hyprEvalOk: _hyprEvalOk, workArea: () => _windowLook.workArea(), fontDefaults: () => _fontDefaults(),
-  actedJustNow: contents => _extensionAsks.actedJustNow(contents), terminalFocused: _terminalFocused, web: () => _web, relay: () => _relay,
+  actedJustNow: contents => _extensionAsks.actedJustNow(contents), terminalFocused: _terminalFocused, web: () => _web, relay: () => _relay, holdClose: _holdTerminal,
   opened: host => { _panelWindows = host; },
 });
 const { specs: _panelWindowSpecs, runs: _panelWindowRuns, surfaceOf: _surfaceOf } = _panels;
 const _intro = createIntroMain({ page: _page, ROLE, shell: () => _shell, shellCache: _shellCache, toShell: (topic, payload) => _toShell(topic, payload) });
 const _switcher = createSwitcherMain({ page: _page, roles: _roles, ROLE, shell: () => _shell, windows: () => _windows, withIcons: _withIcons });
 const { start: _startShell } = createShellMain({
+  onScreens: () => _taskbarSlots().refresh(),
   electron: { app, BrowserWindow }, roles: _roles, ROLE, coreDir: __dirname, shellMode: () => _shellMode, windows: () => _windows, shellGuard: _shellGuard,
   shellCache: _shellCache, toShell: (topic, payload) => _toShell(topic, payload), relaunchAtmos: _relaunchAtmos,
   hyprEvalOften: _hyprEvalOften, hyprEvalOk: _hyprEvalOk, hyprMonitors: _hyprMonitors, fontDefaults: () => _fontDefaults(),
@@ -1078,7 +1108,7 @@ _page.handle('taskbar:close-windows', [ROLE.shell], (_event, key) => {
 _page.handle('taskbar:place', [ROLE.shell], (_event, patch) => _shell?.taskbar({
   ...(typeof patch?.revealed === 'boolean' ? { revealed: patch.revealed } : {}),
   ...(Number.isFinite(patch?.grow) ? { grow: patch.grow } : {}),
-}) ?? null);
+}, _event.sender) ?? null);
 
 // ── The background window and the relay (system/extensions/background-main.cjs) ──
 // The hidden window that runs extensions' boot frames, and what one window's frames ask of another.
@@ -1130,7 +1160,7 @@ createRecordingMain({ electron: { app }, page: _page, roles: _roles, ROLE, runPr
 // The screen's scale, the pointer, the keyboard, sound, Wi-Fi, Bluetooth, power and brightness.
 const _devices = createDevicesMain({
   electron: { app }, page: _page, ROLE, runProgram: _runProgram, hyprMonitors: _hyprMonitors,
-  runInTerminal: line => _runInTerminal(line), onScale: () => { void _shell?.relayout().then(_windowLook.tellWorkArea); },
+  runInTerminal: line => _runInTerminal(line), onScale: _layOut,
 });
 const { display: _display } = _devices;
 
@@ -1210,6 +1240,7 @@ const {
   page: _page, roles: _roles, ROLE, coreDir: __dirname, frames,
   entryOf: _entryOf, isActive: _isActive, trust: () => _trust, framedEntries: _framedEntries,
   startedFrom: _startedFrom, installed: _installed, relaunchAtmos: _relaunchAtmos,
+  hold: () => { const held = _leaving.hold('reload', 'Reload again to do it anyway'); return !!held && _say(held); },
   appCatalog: _appCatalog, panelWindows: () => _panelWindows, panelWindowSpecs: _panelWindowSpecs,
   webRefusal: _webRefusal, wallpaper: _wallpaper, surfaceChild: _surfaceChild, adoptSurface: _adoptSurface,
 });

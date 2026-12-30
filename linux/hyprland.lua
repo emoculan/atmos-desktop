@@ -20,7 +20,7 @@
 -- now at that path; any difference, and it keeps to its one window and says
 -- "log out to finish updating".
 -- (atmosLua is a global so Atmos's `hyprctl eval` and linux/tests/hyprland.test.cjs can read it.)
-atmosLua = { contract = 15 }
+atmosLua = { contract = 16 }
 do
     local info = debug and debug.getinfo and debug.getinfo(1, "S")
     local path = info and type(info.source) == "string" and info.source:match("^@(/.+%.lua)$")
@@ -52,6 +52,9 @@ function displayConf()
         local scale = tonumber(line:match("^%s*scale%s+(%d+%.?%d*)%s*$"))
         if scale and scale >= 1 and scale <= 3 then saved.scale = scale end
         if line:match("^%s*taskbar%-autohide%s+1%s*$") then saved.autohide = true end
+        -- The main screen, by its connector's name (Settings → Desktop → Screen, with several).
+        local screen = line:match("^%s*main%-screen%s+([%w%-]+)%s*$")
+        if screen and #screen <= 32 then saved.mainScreen = screen end
         -- The window grid (Settings → Desktop → Windows): its points, display-scale.cjs WINDOW_GRIDS;
         -- 64 until you choose, and off is "window-grid-last", with no "window-grid".
         local grid = tonumber(line:match("^%s*window%-grid%s+(%d+)%s*$"))
@@ -150,9 +153,7 @@ end
 -- With auto-hide on, nothing is kept.
 local TASKBAR_HEIGHT = 54
 
--- One monitor, at its preferred mode and the saved scale, the taskbar's
--- space kept. Atmos changes them while you're logged in through hyprctl
--- eval (display-scale.cjs).
+-- Every screen at its preferred mode, until Atmos knows which is the main one (atmosScreens, below): one screen is.
 hl.monitor({
     output   = "",
     mode     = "preferred",
@@ -160,6 +161,230 @@ hl.monitor({
     scale    = DISPLAY.scale,
     reserved_area = { bottom = DISPLAY.autohide and 0 or TASKBAR_HEIGHT },
 })
+
+-- Several screens. One is the main one: the taskbar, the launcher, the desktop's panels and games are there. It's
+-- always at 0,0, the others around it, so nothing else here or in Atmos needs to know where it is. The main one:
+-- the one chosen in Settings, else the one your own config puts at 0x0, else the first there was, also once it's been
+-- off and on again; never the one with the pointer. While it's off, another stands in.
+-- The saved scale and the taskbar's space are the main one's. The others get the compositor's own scale for them.
+-- What your own config (atmos-local.lua) says of a screen stands, its place counted from the main one.
+-- (atmosScreens is a global so Atmos's `hyprctl eval` and linux/tests/hyprland.test.cjs can reach it.)
+atmosScreens = { scale = DISPLAY.scale, autohide = DISPLAY.autohide, chosen = DISPLAY.mainScreen,
+    main = nil, first = nil, own = {}, told = {}, shown = {}, strays = {}, sizes = {}, count = 0 }
+function atmosScreens.list()
+    local list = {}
+    local found, monitors = pcall(function() return hl.get_monitors() end)
+    for _, monitor in ipairs(found and monitors or {}) do
+        if monitor.name and monitor.name ~= "FALLBACK" and not monitor.is_mirror then list[#list + 1] = monitor end
+    end
+    return list
+end
+-- The main screen, or nil before there's one.
+function atmosScreens.now()
+    for _, monitor in ipairs(atmosScreens.main and atmosScreens.list() or {}) do
+        if monitor.name == atmosScreens.main then return monitor end
+    end
+    local found, monitor = pcall(function() return hl.get_active_monitor() end)
+    return found and monitor or nil
+end
+-- A window onto the main screen, whichever it opened on: it stays with its screen wherever it's moved to. Whether it had to be.
+-- (A pinned one's workspace is the one shown there: `shown`, its id, when it's known.)
+function atmosScreens.bring(window, shown)
+    local on = window.monitor
+    if atmosScreens.main == nil or atmosScreens.count < 2 then return false end
+    if on ~= nil and on.name == atmosScreens.main and not (shown and window.pinned and window.workspace and window.workspace.id ~= shown) then return false end
+    local place = window.at
+    hl.dispatch(hl.dsp.window.move({ monitor = atmosScreens.main, follow = false, window = window }))
+    -- The same place still: the compositor moves it as far as the screens are apart.
+    if type(place) == "table" and place.x and place.y then hl.dispatch(hl.dsp.window.move({ x = place.x, y = place.y, window = window })) end
+    return true
+end
+-- One of Atmos's own onto the screen it's kept on: another's taskbar and wallpaper, the launcher or a flyout opened there.
+function atmosScreens.named(name)
+    if name == nil or name == atmosScreens.main or atmosScreens.count < 2 then return nil end
+    for _, monitor in ipairs(atmosScreens.list()) do if monitor.name == name then return monitor end end
+end
+local function ontoScreen(window, monitor)
+    local shows, on = monitor.active_workspace, window.workspace
+    if window.monitor and window.monitor.name == monitor.name and (shows == nil or on == nil or on.id == shows.id) then return false end
+    hl.dispatch(hl.dsp.window.move({ monitor = monitor.name, follow = false, window = window }))
+    return true
+end
+local function holds(monitor, x, y)
+    return x >= monitor.x and y >= monitor.y and x < monitor.x + monitor.width / monitor.scale and y < monitor.y + monitor.height / monitor.scale
+end
+-- Another screen than the main one, with the place (x, y) on it, or nil.
+function atmosScreens.at(x, y)
+    if atmosScreens.count < 2 then return nil end
+    for _, monitor in ipairs(atmosScreens.list()) do
+        if monitor.name ~= atmosScreens.main and holds(monitor, x, y) then return monitor end
+    end
+    return nil
+end
+-- Whether another screen than the one at `screen`'s corner has the place (x, y).
+function atmosScreens.beyond(screen, x, y)
+    for _, monitor in ipairs(atmosScreens.list()) do
+        if not (monitor.x == screen.x and monitor.y == screen.y) and holds(monitor, x, y) then return true end
+    end
+    return false
+end
+-- The workspace the main screen shows.
+function atmosScreens.workspace()
+    local monitor = atmosScreens.main and atmosScreens.now()
+    local workspace = monitor and monitor.active_workspace
+    if workspace then return workspace end
+    return hl.get_active_workspace()
+end
+-- What your own config says of a screen: for all of them, then for it by name or "desc:".
+local function ownRule(monitor)
+    local rule = {}
+    for _, all in ipairs({ true, false }) do
+        for output, spec in pairs(atmosScreens.own) do
+            local described = output:match("^desc:%s*(.-)%s*$")
+            local its = output == monitor.name
+                or (described ~= nil and described ~= "" and tostring(monitor.description or ""):sub(1, #described) == described)
+            if (all and output == "") or (not all and its) then
+                for key, value in pairs(spec) do rule[key] = value end
+            end
+        end
+    end
+    return rule
+end
+local function placeOf(rule)
+    local x, y = tostring(rule.position or ""):match("^(%-?%d+)x(%-?%d+)$")
+    if x then return tonumber(x), tonumber(y) end
+end
+local function pickMain(list)
+    local function named(name)
+        for _, monitor in ipairs(list) do if monitor.name == name then return monitor end end
+    end
+    local chosen = atmosScreens.chosen and named(atmosScreens.chosen)
+    if chosen then return chosen end
+    for _, monitor in ipairs(list) do
+        local x, y = placeOf(ownRule(monitor))
+        if x == 0 and y == 0 then return monitor end
+    end
+    local first = atmosScreens.first and named(atmosScreens.first)
+    if first then return first end
+    for _, monitor in ipairs(list) do if monitor.x == 0 and monitor.y == 0 then return monitor end end
+    return list[1]
+end
+local function sayScreen(monitor, main, mainX, mainY)
+    local own, isMain = ownRule(monitor), monitor.name == main.name
+    local rule = { output = monitor.name, mode = "preferred", position = "auto", scale = isMain and atmosScreens.scale or "auto" }
+    for key, value in pairs(own) do rule[key] = value end
+    if isMain then
+        rule.position = "0x0"
+        if atmosScreens.rescaled then rule.scale = atmosScreens.scale end
+        rule.reserved, rule.reserved_area = nil, { bottom = atmosScreens.autohide and 0 or TASKBAR_HEIGHT }
+    else
+        local x, y = placeOf(own)
+        if x then rule.position = string.format("%dx%d", x - mainX, y - mainY) end
+        -- Its own taskbar's space too.
+        if not rule.reserved then rule.reserved_area = rule.reserved_area or { bottom = atmosScreens.autohide and 0 or TASKBAR_HEIGHT } end
+    end
+    -- Only a change is said.
+    local said = {}
+    for key, value in pairs(rule) do
+        said[#said + 1] = key .. "=" .. (type(value) == "table" and tostring(value.bottom) or tostring(value))
+    end
+    table.sort(said)
+    said = table.concat(said, " ")
+    if atmosScreens.told[monitor.name] == said then return end
+    atmosScreens.told[monitor.name] = said
+    hl.monitor(rule)
+end
+-- The canvas (workspace 1) on the main screen, shown there, what it showed instead on the screen the canvas was on.
+local function canvasOnMain(main)
+    local shows = main.active_workspace and main.active_workspace.id
+    if shows == 1 or shows == 3 then return end
+    local from
+    for _, monitor in ipairs(atmosScreens.list()) do
+        if monitor.name ~= main.name and monitor.active_workspace and monitor.active_workspace.id == 1 then from = monitor end
+    end
+    main:set_workspace(1)
+    if from and type(shows) == "number" and shows > 0 then from:set_workspace(shows) end
+end
+-- A screen gone: its windows (on a workspace no screen shows now) onto the canvas, and back as it returns.
+local function gatherStrays(list)
+    local shown = {}
+    for _, monitor in ipairs(list) do
+        if monitor.active_workspace then shown[monitor.active_workspace.id] = monitor end
+    end
+    if #list < atmosScreens.count then
+        for _, window in ipairs(hl.get_windows()) do
+            local id = window.workspace and window.workspace.id
+            if id and atmosScreens.shown[id] and not shown[id] and id ~= 3 and not window.pinned and not atmosWindows[window.address] then
+                atmosScreens.strays[window.address] = atmosScreens.shown[id]
+                hl.dispatch(hl.dsp.window.move({ workspace = 1, follow = false, window = window }))
+            end
+        end
+    elseif next(atmosScreens.strays) then
+        -- Back once its screen shows a workspace again; one closed, or moved since, is left where it is.
+        local waiting = {}
+        for _, window in ipairs(hl.get_windows()) do
+            local name = atmosScreens.strays[window.address]
+            if name and window.workspace and window.workspace.id == 1 then
+                waiting[window.address] = name
+                for id, monitor in pairs(shown) do
+                    if monitor.name == name and name ~= atmosScreens.main and id > 0 then
+                        waiting[window.address] = nil
+                        hl.dispatch(hl.dsp.window.move({ workspace = id, follow = false, window = window }))
+                    end
+                end
+            end
+        end
+        atmosScreens.strays = waiting
+    end
+    atmosScreens.count = #list
+    atmosScreens.shown = {}
+    for id, monitor in pairs(shown) do atmosScreens.shown[id] = monitor.name end
+end
+-- The screens changed (one plugged in or gone, or a setting): the main one picked, each told its rule.
+function atmosScreens.settle()
+    local list = atmosScreens.list()
+    if #list == 0 then return end
+    local main = pickMain(list)
+    atmosScreens.main = main.name
+    atmosScreens.first = atmosScreens.first or main.name
+    local mainX, mainY = placeOf(ownRule(main))
+    for _, monitor in ipairs(list) do sayScreen(monitor, main, mainX or 0, mainY or 0) end
+    -- A size changed (the resolution, a scale): Atmos lays its own windows out again; the apps' on another screen are fitted here.
+    local sizes = {}
+    for _, monitor in ipairs(list) do
+        local size = string.format("%.0fx%.0f", monitor.width / monitor.scale, monitor.height / monitor.scale)
+        -- The space kept there as well: its taskbar's, come or gone.
+        if monitor.name ~= main.name then size = size .. "-" .. tostring(type(monitor.reserved) == "table" and monitor.reserved.bottom or 0) end
+        sizes[monitor.name] = size
+        if monitor.name == main.name then
+            if atmosScreens.mainSize and atmosScreens.mainSize ~= size then atmosTell("screens") end
+            atmosScreens.mainSize = size
+        elseif atmosScreens.sizes[monitor.name] and atmosScreens.sizes[monitor.name] ~= size then
+            atmosScreens.refit(monitor)
+            atmosTell("screens")
+        end
+    end
+    atmosScreens.sizes = sizes
+    if #list == 1 and atmosScreens.count <= 1 then atmosScreens.count = 1 return end
+    hl.workspace_rule({ workspace = "1", monitor = main.name, default = true })
+    hl.workspace_rule({ workspace = "3", monitor = main.name })
+    canvasOnMain(main)
+    -- Workspace 3 is the games', on the main screen: a third screen isn't left with it.
+    for index, monitor in ipairs(atmosScreens.list()) do
+        if monitor.name ~= main.name and monitor.active_workspace and monitor.active_workspace.id == 3 then monitor:set_workspace(10 + index) end
+    end
+    gatherStrays(atmosScreens.list())
+    if atmosDesktopFollows then atmosDesktopFollows() end
+end
+-- Settings: { scale }, { autohide }, { main } (hypr.cjs scale, reserved, mainScreen).
+function atmosScreens.set(change)
+    if change.scale then atmosScreens.scale, atmosScreens.rescaled = change.scale, true end
+    if change.autohide ~= nil then atmosScreens.autohide = change.autohide end
+    if change.main then atmosScreens.chosen = change.main end
+    atmosScreens.settle()
+end
+hl.on("monitor.layout_changed", atmosScreens.settle)
+hl.on("monitor.added", atmosScreens.settle) -- it shows a workspace only by now
 
 -- Atmos: started, and kept running, by atmos-run. Its keyring (unlocked at
 -- login by PAM) and the portals for screen sharing and file pickers get the
@@ -297,7 +522,8 @@ local ATMOS_CLASS = "^(atmos)$"
 local ATMOS_TITLE = "^(Atmos|ATMOS)$"
 -- The shell's own windows (shell-windows.cjs SHELL_TITLES).
 -- (The snipping tool's overlay, "Atmos Snip": the frozen screen to choose from, Atmos's own.)
-local SHELL_TITLE = "^(Atmos Taskbar|Atmos Command Bar|Atmos Switcher|Atmos Flyout|Atmos Snip|Atmos Leave)$"
+-- (Another screen's taskbar and wallpaper open with its name after theirs.)
+local SHELL_TITLE = "^(Atmos Taskbar( @[A-Za-z0-9-]+)?|Atmos Wallpaper( @[A-Za-z0-9-]+)?|Atmos Command Bar|Atmos Switcher|Atmos Flyout|Atmos Snip|Atmos Leave)$"
 
 hl.window_rule({
     name       = "atmos-splash-fullscreen",
@@ -351,7 +577,7 @@ hl.window_rule({
 -- Which windows are Atmos's own, by address, and what each is: "desktop"
 -- (its own window, "ATMOS"), or one of the shell's: "taskbar", "bar" (the
 -- command bar), "switcher", "flyout"
--- "snip" or "leave". Atmos says so (hypr.cjs registerAtmos) once it knows a window
+-- "snip", "leave" or "wallpaper" (another screen's). Atmos says so (hypr.cjs registerAtmos) once it knows a window
 -- is its own, by its process (windows.cjs), and again after a config reload
 -- (Hyprland starts Lua afresh). Never by class or title: any app chooses
 -- both, and one titled "Atmos Taskbar" with class atmos was pinned over
@@ -450,34 +676,60 @@ end
 -- nothing, so no drag ever reached a screen edge); places and sizes, and
 -- the cursor's position, are plain tables.
 local function object(value) local t = type(value) return t == "userdata" or t == "table" end
-function atmosShell.keep(window, x, y, width, height)
+function atmosShell.keep(window, x, y, width, height, screen)
     if window == nil or window.address == nil then return end
+    local its = atmosScreens.named(screen)
+    -- The snip's is over the screen you're on, which may be another.
+    local other = roleOf(window) == "snip" and atmosScreens.at(x, y)
+    if its then
+        ontoScreen(window, its)
+        hl.dispatch(hl.dsp.window.move({ x = x, y = y, window = window }))
+        if roleOf(window) == "wallpaper" then hl.dispatch(hl.dsp.window.alter_zorder({ mode = "bottom", window = window })) end
+    elseif other then
+        if not (window.monitor and window.monitor.name == other.name) then
+            hl.dispatch(hl.dsp.window.move({ monitor = other.name, follow = false, window = window }))
+            hl.dispatch(hl.dsp.window.move({ x = x, y = y, window = window }))
+        end
+    elseif atmosScreens.bring(window) then hl.dispatch(hl.dsp.window.move({ x = x, y = y, window = window })) end
     local sized = realSize(width) and realSize(height)
-    local place = { x = x, y = y, width = sized and width or nil, height = sized and height or nil }
+    local place = { x = x, y = y, width = sized and width or nil, height = sized and height or nil, screen = its and screen or nil }
     -- Off the screen for a fullscreen window (atmosTaskbar.place, below):
     -- where Atmos wants it now is where it goes back to, and until then it
     -- stays away (Atmos's own move, just before this in the same eval, is
     -- undone before anything is drawn).
     local hidden = atmosTaskbar and atmosTaskbar.hidden and atmosTaskbar.hidden[window.address]
     -- The fullscreen window gone already: Atmos's place stands, at once.
-    if hidden and not atmosTaskbar.fullscreenShown() then
+    if hidden and not atmosTaskbar.fullscreenShown(its) then
         atmosTaskbar.hidden[window.address] = nil
         hidden = nil
     end
     if hidden then
         local away = { x = place.x, y = hidden.away.y } -- below the screen, on the side Atmos chose
-        atmosTaskbar.hidden[window.address] = { x = place.x, y = place.y, width = place.width, height = place.height, away = away }
+        atmosTaskbar.hidden[window.address] = { x = place.x, y = place.y, width = place.width, height = place.height, screen = place.screen, away = away }
         if place.width then hl.dispatch(hl.dsp.window.resize({ x = place.width, y = place.height, window = window })) end
         hl.dispatch(hl.dsp.window.move({ x = away.x, y = away.y, window = window }))
-        atmosShell.kept[window.address] = { x = away.x, y = away.y, width = place.width, height = place.height }
+        atmosShell.kept[window.address] = { x = away.x, y = away.y, width = place.width, height = place.height, screen = place.screen }
         return
     end
     atmosShell.kept[window.address] = place
 end
 function atmosShell.check()
     local present = {}
+    -- With several screens, Atmos's own windows are the main one's, whichever they opened on (the desktop never on the games').
+    local several = atmosScreens.count > 1
+    local workspace = several and atmosScreens.workspace()
+    local shown = workspace and workspace.id or nil
+    local gaming = shown == 3
     for _, window in ipairs(windowsNow()) do
         local kept = atmosShell.kept[window.address]
+        local role = several and roleOf(window)
+        local its = role and kept and atmosScreens.named(kept.screen)
+        if its then
+            -- Not while something fullscreen is there: moved in, it would end that.
+            if not (its.active_workspace and its.active_workspace.has_fullscreen) and ontoScreen(window, its) and role == "wallpaper" then
+                hl.dispatch(hl.dsp.window.alter_zorder({ mode = "bottom", window = window }))
+            end
+        elseif role and role ~= "snip" and role ~= "wallpaper" and not (role == "desktop" and (gaming or not window.workspace or window.workspace.id < 1)) then atmosScreens.bring(window, shown) end
         if kept then
             present[window.address] = true
             local resized = false
@@ -534,8 +786,20 @@ local function centred(area)
     local width, height = math.floor(area.width * 0.7), math.floor(area.height * 0.7)
     return { x = area.x + math.floor((area.width - width) / 2), y = area.y + math.floor((area.height - height) / 2), width = width, height = height }
 end
-function atmosMax.maximise(window)
-    local area = atmosMax.area
+-- The work area on a screen (the pointer's, a window's): Atmos's on the main one, else all of it but what's kept there.
+function atmosMax.areaOn(monitor)
+    if not object(monitor) or atmosScreens.main == nil or monitor.name == atmosScreens.main or atmosMax.area == nil then return atmosMax.area end
+    if not monitor.width or not monitor.height or not monitor.scale or monitor.scale <= 0 then return atmosMax.area end
+    local kept = type(monitor.reserved) == "table" and monitor.reserved or {}
+    local left, top = kept.left or 0, kept.top or 0
+    return { x = (monitor.x or 0) + left, y = (monitor.y or 0) + top,
+        width = math.floor(monitor.width / monitor.scale + 0.5) - left - (kept.right or 0),
+        height = math.floor(monitor.height / monitor.scale + 0.5) - top - (kept.bottom or 0) }
+end
+function atmosMax.areaOf(window) return atmosMax.areaOn(window and window.monitor) end
+local function onMain(window) return atmosMax.areaOf(window) == atmosMax.area end
+function atmosMax.maximise(window, on)
+    local area = on or atmosMax.areaOf(window)
     if area == nil or window == nil or atmosOwn(window) or not window.floating then return false end
     if window.fullscreen == MAXIMISED then hl.dispatch(hl.dsp.window.fullscreen({ mode = "maximized", action = "unset", window = window })) end
     -- Where it goes back to: where it was, unless that was already (nearly) the whole area, as an app that opens at the
@@ -567,7 +831,7 @@ function atmosMax.setArea(x, y, width, height)
     atmosMax.area = { x = x, y = y, width = width, height = height }
     for address in pairs(atmosMax.max) do
         local window = windowByAddress(address)
-        if window then placeAt(window, atmosMax.area) end
+        if window and onMain(window) then placeAt(window, atmosMax.area) end
     end
     -- Snapped windows (atmosSnap, below) too, each to its part of the new area.
     if atmosSnap and atmosSnap.follow then atmosSnap.follow(before, atmosMax.area) end
@@ -592,7 +856,17 @@ function atmosMax.tick()
         elseif window.floating and (window.fullscreen or 0) == 0 and not atmosMax.max[address] and not atmosOwn(window) then
             -- Where it is now (with its bar), for when it's maximised and put back.
             local r = outerRect(window)
-            if r and realSize(at(window.size, 1)) and realSize(at(window.size, 2)) then atmosMax.last[address] = r end
+            if r and realSize(at(window.size, 1)) and realSize(at(window.size, 2)) then
+                -- Just opened on another screen, bigger than it (an app that remembers the main one's size): fitted to it.
+                local area = not atmosMax.last[address] and not onMain(window) and atmosMax.areaOf(window)
+                if area and (r.width > area.width or r.height > area.height) then
+                    r.width, r.height = math.min(r.width, area.width), math.min(r.height, area.height)
+                    r.x = math.max(area.x, math.min(r.x, area.x + area.width - r.width))
+                    r.y = math.max(area.y, math.min(r.y, area.y + area.height - r.height))
+                    placeAt(window, r)
+                end
+                atmosMax.last[address] = r
+            end
         end
     end
     for _, list in ipairs({ atmosMax.max, atmosMax.last, atmosMax.pending, atmosSnap and atmosSnap.snapped or {}, atmosMax.square,
@@ -722,9 +996,11 @@ end
 -- Where a drag let go at `pos` would snap on `screen`, or nil.
 function atmosSnap.zoneAt(pos, screen)
     if pos == nil or screen == nil then return nil end
-    local leftEdge = pos.x <= screen.x + SNAP_EDGE
-    local rightEdge = pos.x >= screen.x + screen.width - 1 - SNAP_EDGE
-    local topEdge = pos.y <= screen.y + SNAP_EDGE
+    -- Where another screen goes on, there's no edge: a window on its way across isn't caught.
+    local function on(x, y) return atmosScreens.count > 1 and atmosScreens.beyond(screen, x, y) end
+    local leftEdge = pos.x <= screen.x + SNAP_EDGE and not on(screen.x - 1, pos.y)
+    local rightEdge = pos.x >= screen.x + screen.width - 1 - SNAP_EDGE and not on(screen.x + screen.width + 1, pos.y)
+    local topEdge = pos.y <= screen.y + SNAP_EDGE and not on(pos.x, screen.y - 1)
     local nearTop = pos.y < screen.y + SNAP_CORNER
     local nearBottom = pos.y > screen.y + screen.height - SNAP_CORNER
     if leftEdge then return nearTop and "top-left" or (nearBottom and "bottom-left" or "left") end
@@ -761,22 +1037,23 @@ local function beforeOf(window, fallback)
     if atmosMax.max[window.address] then return atmosMax.max[window.address] end
     local here = fallback or rectOf(window)
     -- Already (nearly) the whole work area, as an app that opens at the screen's size (Steam): back to centred instead.
-    local area = atmosMax.area
+    local area = atmosMax.areaOf(window)
     if here and area and here.width >= area.width * 0.9 and here.height >= area.height * 0.9 then return centred(area) end
     return here
 end
--- To `zone` ("top": maximised); `before`, where it was before a drag began.
-function atmosSnap.snap(window, zone, before)
-    if not snappable(window) or atmosMax.area == nil then return false end
+-- To `zone` ("top": maximised); `before`, where it was before a drag began; `on`, another screen's area than its own (a drag's).
+function atmosSnap.snap(window, zone, before, on)
+    local area = on or atmosMax.areaOf(window)
+    if not snappable(window) or area == nil then return false end
     local address = window.address
     local back = beforeOf(window, before)
     if zone == "top" then
         atmosSnap.snapped[address] = nil
         if back then atmosMax.last[address] = back end
         atmosMax.max[address] = nil
-        return atmosMax.maximise(window)
+        return atmosMax.maximise(window, area)
     end
-    local rect = atmosSnap.rect(zone, atmosMax.area)
+    local rect = atmosSnap.rect(zone, area)
     if rect == nil then return false end
     if window.fullscreen == MAXIMISED then hl.dispatch(hl.dsp.window.fullscreen({ mode = "maximized", action = "unset", window = window })) end
     atmosMax.max[address] = nil
@@ -826,7 +1103,9 @@ end
 function atmosSnap.follow(before, area)
     for address, snapped in pairs(atmosSnap.snapped) do
         local window = windowByAddress(address)
-        if window and inZone(rectOf(window), snapped.rect) then
+        if window and not onMain(window) then
+            -- On another screen: that one's hasn't changed.
+        elseif window and inZone(rectOf(window), snapped.rect) then
             -- One stretched keeps its share of the area.
             local function share(at, from, length, to, room) return to + math.floor((at - from) * room / length + 0.5) end
             local was = snapped.rect
@@ -842,6 +1121,45 @@ function atmosSnap.follow(before, area)
             atmosSnap.snapped[address] = nil
         end
     end
+end
+-- Another screen than the main one has a new size: what fills it, or a part of it, does again.
+function atmosScreens.refit(monitor)
+    local area = atmosMax.areaOn(monitor)
+    for _, window in ipairs(hl.get_windows()) do
+        if window.monitor and window.monitor.name == monitor.name then
+            local snapped = atmosSnap.snapped[window.address]
+            if atmosMax.max[window.address] then placeAt(window, area)
+            elseif snapped then
+                snapped.rect, snapped.part = atmosSnap.rect(snapped.zone, area), nil
+                if snapped.rect then placeAt(window, snapped.rect) end
+            end
+        end
+    end
+end
+-- A window the canvas took onto another screen (its middle there, nothing held): that screen's from then on.
+atmosScreens.stood = {}
+function atmosScreens.follow()
+    if atmosScreens.count < 2 then return end
+    local screens, stood = atmosScreens.list(), {}
+    for _, window in ipairs(atmosSnap.pressed and {} or windowsNow()) do
+        local rect = snappable(window) and not window.pinned and window.workspace and window.workspace.id > 0 and window.monitor and rectOf(window)
+        if rect then
+            local x, y = rect.x + rect.width / 2, rect.y + rect.height / 2
+            for _, screen in ipairs(screens) do
+                local shows = screen.active_workspace
+                if screen.name ~= window.monitor.name and holds(screen, x, y) and shows and shows.id ~= GAMES_WORKSPACE and not shows.has_fullscreen then
+                    stood[window.address] = string.format("%.0f,%.0f", x, y)
+                    -- Still on the way (a glide): once it stands.
+                    if atmosScreens.stood[window.address] == stood[window.address] then
+                        local place = window.at
+                        hl.dispatch(hl.dsp.window.move({ monitor = screen.name, follow = false, window = window }))
+                        hl.dispatch(hl.dsp.window.move({ x = place.x, y = place.y, window = window }))
+                    end
+                end
+            end
+        end
+    end
+    atmosScreens.stood = stood
 end
 -- The snapped or maximised state a window is in ("top" maximised), or nil.
 function atmosSnap.state(window)
@@ -934,12 +1252,17 @@ end
 -- The snap preview, a little inside `zone` as Windows does, or away (nil): the compositor draws it just under the
 -- window dragged (compositor/hyprland/src/atmos/pane.cpp).
 local SNAP_INSET = 8
+-- The work area of the screen the pointer's on.
+local function pointerArea()
+    local found, monitor = pcall(function() return hl.get_monitor_at_cursor() end)
+    return atmosMax.areaOn(found and monitor or nil)
+end
 local function showPreview(zone)
     if zone == atmosSnap.preview then return end
     atmosSnap.preview = zone
     local preview = hl.atmos and hl.atmos.preview
     if preview == nil then return end
-    local rect = zone and atmosSnap.rect(zone, atmosMax.area)
+    local rect = zone and atmosSnap.rect(zone, pointerArea())
     if rect == nil then preview() return end
     preview(rect.x + SNAP_INSET, rect.y + SNAP_INSET, math.max(1, rect.width - 2 * SNAP_INSET), math.max(1, rect.height - 2 * SNAP_INSET), atmosCorners.px)
 end
@@ -949,6 +1272,7 @@ function atmosSnap.press()
     if atmosCanvas and atmosCanvas.afterPress then atmosCanvas.afterPress() end
     atmosGrid.press()
     atmosSnap.pressed = true
+    atmosCanvas.pressed()
 end
 function atmosSnap.release() atmosSnap.pressed = false end
 -- A window's drag, as the compositor says it: begun with the pointer at (x, y) and the window (without Atmos's bar)
@@ -979,8 +1303,9 @@ function atmosSnap.ended(x, y)
     -- Clicked, not dragged.
     if not now or (math.abs(now.x - drag.from.x) < 2 and math.abs(now.y - drag.from.y) < 2) then return end
     if zone then
-        local done = atmosSnap.snap(window, zone, drag.from)
-        atmosSnap.log(string.format("%s snapped to %s: %s (%s)", named(window), zone, tostring(done), box(atmosSnap.rect(zone, atmosMax.area))))
+        local area = pointerArea()
+        local done = atmosSnap.snap(window, zone, drag.from, area)
+        atmosSnap.log(string.format("%s snapped to %s: %s (%s)", named(window), zone, tostring(done), box(atmosSnap.rect(zone, area))))
         return
     end
     -- Dragged off a half, a quarter or maximised: its size from before, the
@@ -992,7 +1317,7 @@ function atmosSnap.ended(x, y)
     if not back then return end
     local across = (drag.cursor.x - drag.from.x) / math.max(1, drag.from.width)
     local left = math.floor(x - across * back.width + 0.5)
-    local area = atmosMax.area
+    local area = pointerArea()
     if area then left = math.max(area.x - back.width + 64, math.min(area.x + area.width - 64, left)) end
     placeAt(window, { x = left, y = now.y, width = back.width, height = back.height })
 end
@@ -1224,7 +1549,7 @@ function atmosGrid.settle(window, before, moved, zoomed, among)
     local fine, originX, originY = atmosGrid.fine(window)
     local step = atmosGrid.lines(fine)
     local windows = among or atmosCanvas.windows()
-    local area = not zoomed and atmosMax.area
+    local area = not zoomed and atmosMax.areaOf(window)
     local half = math.max(fine, math.floor(step / 2 / fine + 0.5) * fine)
     local phaseX, phaseY = originX + half + atmosGrid.off.x, originY + half + atmosGrid.off.y
     local nearLeft, nearRight, nearTop, nearBottom
@@ -1312,7 +1637,7 @@ end
 -- from it, as one dropped there does, the lines with it (27 Dec: a right edge's line is the screen's edge itself). Alt
 -- held: left there, on whole pixels, the lines with it.
 function atmosGrid.pan()
-    local windows, moved = atmosCanvas.windows(), nil
+    local windows, moved = atmosCanvas.windows(true), nil
     for _, window in ipairs(windows) do
         local before, now = atmosGrid.rest[window.address], rectOf(window)
         if before and now and not moved then moved = { x = now.x - before.x, y = now.y - before.y } end
@@ -1325,7 +1650,7 @@ function atmosGrid.pan()
     local active, first = hl.get_active_window(), windows[1]
     for _, window in ipairs(windows) do if active and window.address == active.address then first = window end end
     -- How much further it goes.
-    local area = atmosMax.area
+    local area = atmosMax.areaOf(windows[1])
     local function rest(axis, origin)
         local lines = atmosGrid.off[axis] + moved[axis]
         if atmosGrid.free then
@@ -1449,6 +1774,7 @@ function atmosShell.tick()
         atmosShell.check()
         atmosMax.tick()
         atmosGrid.tick()
+        atmosScreens.follow()
     end)
     tickWindows = nil
     if not ok then error(failed, 0) end
@@ -1545,7 +1871,7 @@ local OVERLAY_TITLES = { ["Atmos Command Bar"] = true, ["Atmos Switcher"] = true
 function atmosShell.opened()
     for _, window in ipairs(hl.get_windows()) do
         if window.class == "atmos" and OVERLAY_TITLES[window.title] and window.address and not atmosShell.kept[window.address] and not roleOf(window) then
-            local monitor = window.monitor or hl.get_active_monitor()
+            local monitor = atmosScreens.now()
             local height = 2160
             if monitor and monitor.height and monitor.scale and monitor.scale > 0 then height = math.floor(monitor.height / monitor.scale + 0.5) end
             hl.dispatch(hl.dsp.window.move({ x = 0, y = height + 4000, window = window }))
@@ -1582,13 +1908,15 @@ local function pair(value, index, fallback)
     if v ~= nil then return v end
     return fallback
 end
-local function screenHeight(window)
-    local monitor = window.monitor or hl.get_active_monitor()
+local function screenHeight(monitor)
+    monitor = monitor or atmosScreens.now()
     if monitor == nil or not monitor.height or not monitor.scale or monitor.scale <= 0 then return nil end
     return math.floor(monitor.height / monitor.scale + 0.5)
 end
-function atmosTaskbar.fullscreenShown()
-    local workspace = hl.get_active_workspace()
+-- (`monitor`: another screen than the main one.)
+function atmosTaskbar.fullscreenShown(monitor)
+    local workspace
+    if monitor then workspace = monitor.active_workspace else workspace = atmosScreens.workspace() end
     return workspace ~= nil and workspace.has_fullscreen == true and (workspace.fullscreen_mode or 0) >= 2
 end
 -- What a fullscreen window sent away, by address: where Atmos wants it
@@ -1599,19 +1927,23 @@ local function sendAway(window, x, y)
     if window.address == nil then hl.dispatch(hl.dsp.window.move({ x = x, y = y, window = window })) return end
     if atmosTaskbar.hidden[window.address] then return end
     local kept = atmosShell and atmosShell.kept[window.address]
-    local back = kept and { x = kept.x, y = kept.y, width = kept.width, height = kept.height }
+    local back = kept and { x = kept.x, y = kept.y, width = kept.width, height = kept.height, screen = kept.screen }
         or { x = pair(window.at, 1, 0), y = pair(window.at, 2, 0) }
     back.away = { x = x, y = y }
     atmosTaskbar.hidden[window.address] = back
     hl.dispatch(hl.dsp.window.move({ x = x, y = y, window = window }))
-    if atmosShell then atmosShell.kept[window.address] = { x = x, y = y, width = back.width, height = back.height } end
+    if atmosShell then atmosShell.kept[window.address] = { x = x, y = y, width = back.width, height = back.height, screen = back.screen } end
 end
 function atmosTaskbar.place(onlyNew)
     local fullscreen = atmosTaskbar.fullscreenShown()
     for _, window in ipairs(hl.get_windows()) do
         local role = roleOf(window)
-        if role == "taskbar" then
-            local height = screenHeight(window)
+        local kept = role == "taskbar" and atmosShell and atmosShell.kept[window.address]
+        local its = kept and atmosScreens.named(kept.screen)
+        if its then
+            if atmosTaskbar.fullscreenShown(its) then sendAway(window, its.x, its.y + (screenHeight(its) or 0) + TASKBAR_OFF_SCREEN) end
+        elseif role == "taskbar" then
+            local height = screenHeight()
             -- Atmos puts it at x 0: one elsewhere has only just opened.
             local new = pair(window.at, 1, 0) ~= 0
             if height ~= nil and fullscreen then
@@ -1632,7 +1964,7 @@ function atmosTaskbar.place(onlyNew)
             -- nothing more: not kept, sent away or
             -- brought back, pinned or spared by Super+Shift+Q. An app titled
             -- so is only moved, under the taskbar or away.
-            local height = screenHeight(window)
+            local height = screenHeight()
             if height ~= nil and fullscreen then
                 hl.dispatch(hl.dsp.window.move({ x = 0, y = height + TASKBAR_OFF_SCREEN, window = window }))
             elseif height ~= nil and pair(window.at, 1, 0) ~= 0 then
@@ -1642,20 +1974,21 @@ function atmosTaskbar.place(onlyNew)
             end
         end
     end
-    if not fullscreen then atmosTaskbar.restore() end
+    atmosTaskbar.restore()
 end
--- No fullscreen window shown: each one sent away back where Atmos wants it now.
+-- No fullscreen window shown on its screen: each one sent away back where Atmos wants it now.
 function atmosTaskbar.restore()
-    if next(atmosTaskbar.hidden) == nil or atmosTaskbar.fullscreenShown() then return end
+    if next(atmosTaskbar.hidden) == nil then return end
     local byAddress = {}
     for _, window in ipairs(hl.get_windows()) do if window.address then byAddress[window.address] = window end end
     for address, back in pairs(atmosTaskbar.hidden) do
-        atmosTaskbar.hidden[address] = nil
         local window = byAddress[address]
-        if window then
+        local still = window and atmosTaskbar.fullscreenShown(atmosScreens.named(back.screen))
+        if not still then atmosTaskbar.hidden[address] = nil end
+        if window and not still then
             if back.width and back.height then hl.dispatch(hl.dsp.window.resize({ x = back.width, y = back.height, window = window })) end
             hl.dispatch(hl.dsp.window.move({ x = back.x, y = back.y, window = window }))
-            if atmosShell then atmosShell.keep(window, back.x, back.y, back.width, back.height) end
+            if atmosShell then atmosShell.keep(window, back.x, back.y, back.width, back.height, back.screen) end
         end
     end
 end
@@ -1693,7 +2026,7 @@ end)
 -- (atmosDesktopFollows is a global so linux/tests/hyprland.test.cjs can reach it.)
 function atmosDesktopFollows()
     -- The compositor's workspace is userdata, not a table: its id read under pcall (none: nothing).
-    local found, id = pcall(function() return tonumber(hl.get_active_workspace().id) end)
+    local found, id = pcall(function() return tonumber(atmosScreens.workspace().id) end)
     if not found or id == nil or id < 1 or id == GAMES_WORKSPACE then return end
     for _, window in ipairs(hl.get_windows()) do
         if roleOf(window) == "desktop" and window.workspace and window.workspace.id ~= id
@@ -1731,7 +2064,7 @@ hl.window_rule({
     name     = "atmos-popups",
     -- Not the shell's own windows: later than their rule, its rounding won
     -- (8 October: the taskbar had round corners, and the resize cursor in them).
-    match    = { class = ATMOS_CLASS, title = "negative:^(Atmos|ATMOS|Atmos Taskbar|Atmos Command Bar|Atmos Switcher|Atmos Flyout|Atmos Snip|Atmos Leave)$" },
+    match    = { class = ATMOS_CLASS, title = "negative:^(Atmos|ATMOS|Atmos Taskbar( @[A-Za-z0-9-]+)?|Atmos Wallpaper( @[A-Za-z0-9-]+)?|Atmos Command Bar|Atmos Switcher|Atmos Flyout|Atmos Snip|Atmos Leave)$" },
     -- Panels' own windows (panel.css): their corners as they draw them, so no blur shows past them.
     -- Until Atmos says every window's (atmosCorners), as they open.
     rounding = 10,
@@ -1820,15 +2153,20 @@ end
 --     it (never on a click, or as one closes and the keyboard goes to the next).
 -- The desktop, the shell's windows, pinned ones, full-screen or maximised ones, minimised ones and games stay put.
 atmosCanvas = {}
--- The apps' windows on the workspace in view that move with it.
-function atmosCanvas.windows()
+-- The apps' windows on the workspace in view that move with it; `every`: on all the screens, which are each a view of the
+-- one canvas (moved, it moves on all of them).
+function atmosCanvas.windows(every)
     local found, workspace = pcall(function() return hl.get_active_workspace() end)
     local id = found and object(workspace) and workspace.id
     local list = {}
     if id == nil then return list end
+    local shown = { [id] = true }
+    for _, monitor in ipairs(every and id ~= GAMES_WORKSPACE and atmosScreens.count > 1 and atmosScreens.list() or {}) do
+        if monitor.active_workspace then shown[monitor.active_workspace.id] = true end
+    end
     for _, window in ipairs(hl.get_windows()) do
         if snappable(window) and (window.fullscreen or 0) == 0 and not window.pinned and window.mapped ~= false
-            and window.workspace and window.workspace.id == id then
+            and window.workspace and shown[window.workspace.id] then
             list[#list + 1] = window
         end
     end
@@ -1839,13 +2177,30 @@ function atmosCanvas.grab()
     local bars = atmosBars.plugin()
     if bars == nil or type(bars.follow) ~= "function" then return false end
     local addresses = {}
-    for _, window in ipairs(atmosCanvas.windows()) do
+    for _, window in ipairs(atmosCanvas.windows(true)) do
         if #addresses < 64 then addresses[#addresses + 1] = window.address end
     end
     if #addresses == 0 then return false end
     local found, following = pcall(bars.follow, table.unpack(addresses))
     atmosCanvas.grabbed = found and following == true
     return atmosCanvas.grabbed
+end
+-- The pointer on another screen's bare desktop: its wallpaper hears no pointer (hypr.cjs underAll), so it's found here.
+local function bareElsewhere()
+    if atmosScreens.count < 2 then return false end
+    local found, pointer = pcall(function() return hl.get_cursor_pos() end)
+    local screen = found and type(pointer) == "table" and pointer.x and atmosScreens.at(pointer.x, pointer.y)
+    local shows = screen and screen.active_workspace
+    if not shows or shows.has_fullscreen then return false end
+    local EDGE = 12 -- a window's own edge, to resize it by
+    for _, window in ipairs(hl.get_windows()) do
+        local rect = roleOf(window) ~= "wallpaper" and window.mapped ~= false and window.workspace and (window.pinned or window.workspace.id > 0) and outerRect(window)
+        if rect and pointer.x >= rect.x - EDGE and pointer.x <= rect.x + rect.width + EDGE and pointer.y >= rect.y - EDGE and pointer.y <= rect.y + rect.height + EDGE then return false end
+    end
+    return true
+end
+function atmosCanvas.pressed()
+    return bareElsewhere() and atmosCanvas.grab()
 end
 -- Zoomed: Super and the wheel anywhere, or the wheel
 -- on the bare desktop (Atmos asks: hypr.cjs canvasZoom), zooms out around the pointer, the apps' windows drawn smaller
@@ -1855,12 +2210,16 @@ function atmosCanvas.zoom(steps)
     local bars = atmosBars.plugin()
     if bars == nil or type(bars.zoom) ~= "function" or type(steps) ~= "number" then return false end
     local addresses = {}
-    for _, window in ipairs(atmosCanvas.windows()) do
+    for _, window in ipairs(atmosCanvas.windows(true)) do
         if #addresses < 64 then addresses[#addresses + 1] = window.address end
     end
     atmosCanvas.tellLines(bars)
     local found, done = pcall(bars.zoom, steps, table.unpack(addresses))
     return found and done == true
+end
+-- The wheel on another screen's bare desktop, which the compositor says (the main one's page asks for itself).
+function atmosCanvas.wheel()
+    if bareElsewhere() then atmosCanvas.zoom(1) end
 end
 -- Super held for the wheel or a drag isn't a tap of it: the launcher stays shut as it's let go (superTap counts keys,
 -- and these are none; 12 Nov).
@@ -1878,7 +2237,7 @@ hl.bind("SUPER + mouse_up", function() superUsed() atmosCanvas.zoom(-1) end)
 -- Zoomed out, a window dragged is moved among the others; a click on it still comes back in to it (zoom.cpp).
 local function canvasAddresses()
     local addresses = {}
-    for _, window in ipairs(atmosCanvas.windows()) do
+    for _, window in ipairs(atmosCanvas.windows(true)) do
         if #addresses < 64 then addresses[#addresses + 1] = window.address end
     end
     return addresses
@@ -1980,14 +2339,14 @@ local function intoView(at, size, from, span)
 end
 function atmosCanvas.reveal(window, reason)
     if not REVEAL_REASONS[reason] or window == nil or atmosMax.area == nil then return end
-    local windows, here = atmosCanvas.windows(), false
+    local windows, here = atmosCanvas.windows(true), false
     for _, other in ipairs(windows) do
         if other.address == window.address then here = true end
     end
     local rect = here and rectOf(window)
     if not rect then return end
     -- In view enough (its middle on the work area): left where it is.
-    local area = atmosMax.area
+    local area = atmosMax.areaOf(window)
     local middleX, middleY = rect.x + rect.width / 2, rect.y + rect.height / 2
     if middleX >= area.x and middleX <= area.x + area.width and middleY >= area.y and middleY <= area.y + area.height then return end
     local dx = math.floor(intoView(rect.x, rect.width, area.x, area.width) + 0.5)
@@ -2018,7 +2377,8 @@ local ORDER_MS, ORDER_STEP = 380, 8
 -- last used first, each with its title bar; "atmos-order zoomed" while the canvas comes back in from being zoomed out.
 function atmosOrder.windows()
     if atmosCanvas.home() then return "atmos-order zoomed" end
-    local area, windows = atmosMax.area, atmosCanvas.windows()
+    local windows = atmosCanvas.windows()
+    local area = atmosMax.areaOf(windows[1])
     if area == nil then return "atmos-order none" end
     local fine = atmosGrid.fine(windows[1] or {})
     local step = atmosGrid.size > 0 and atmosGrid.lines(fine) or math.max(fine, math.floor(32 / fine + 0.5) * fine)
@@ -2121,9 +2481,10 @@ end
 function atmosBars.shown(address)
     local window = windowByAddress(address)
     if window == nil or not window.floating or (window.fullscreen or 0) ~= 0 then return end
-    if atmosMax.max[address] and atmosMax.area then placeAt(window, atmosMax.area) return end
+    local area = atmosMax.areaOf(window)
+    if atmosMax.max[address] and area then placeAt(window, area) return end
     local rect = outerRect(window)
-    local top = atmosMax.area and atmosMax.area.y or 0
+    local top = area and area.y or 0
     if rect and rect.y < top then hl.dispatch(hl.dsp.window.move({ x = rect.x, y = top + atmosBars.height(window), window = window })) end
 end
 -- No bar on Steam (it draws its own); nor on its games (Hyprland never
@@ -2164,6 +2525,9 @@ hl.bind("SUPER + L", hl.dsp.exec_cmd("/usr/bin/atmos-lock"))
 hl.bind("SUPER + V", function() atmosTell("clipboard") end)
 -- Order Windows (atmosOrder); again, back as they were.
 hl.bind("SUPER + O", function() atmosTell("order") end)
+-- Super+E: Files, and Ctrl+Shift+Esc: Device Monitor, as Windows' Explorer and Task Manager.
+hl.bind("SUPER + E", function() atmosTell("files") end)
+hl.bind("CTRL + SHIFT + Escape", function() atmosTell("device-monitor") end)
 -- The volume keys (PipeWire's wpctl, up to 100%), on the lock screen too and
 -- held down; Atmos shows the volume on its taskbar (taskbar-tray.js).
 local VOLUME = "/usr/bin/wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ "
@@ -2466,10 +2830,24 @@ do
     local file = io.open(path, "r")
     if file then
         file:close()
+        -- What it says of the screens, kept: atmosScreens says it again with the main one at 0,0.
+        local monitor = hl.monitor
+        hl.monitor = function(spec)
+            if type(spec) == "table" and type(spec.output) == "string" then
+                local own = atmosScreens.own[spec.output] or {}
+                for key, value in pairs(spec) do if key ~= "output" then own[key] = value end end
+                atmosScreens.own[spec.output] = own
+            end
+            return monitor(spec)
+        end
         local ran, problem = pcall(dofile, path)
+        hl.monitor = monitor
         if not ran then
             local log = io.open(sessionLog(), "a")
             if log then log:write("[hyprland.lua] ", path, ": ", tostring(problem), "\n"); log:close() end
         end
     end
 end
+
+-- Read again with screens already there (`hyprctl reload`): none is announced then.
+atmosScreens.settle()

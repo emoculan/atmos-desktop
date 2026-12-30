@@ -313,6 +313,8 @@ contextBridge.exposeInMainWorld('atmosCore', {
     onSlotClick: fn => { ipcRenderer.on('taskbar:slot-clicked', (_event, key) => fn(key)); },
     arrangeSlots: (keys, places) => ipcRenderer.invoke('taskbar:arrange-slots', Array.isArray(keys) ? keys.map(String) : [],
       places && typeof places === 'object' ? Object.fromEntries(Object.entries(places).map(([key, side]) => [key, String(side)])) : {}),
+    // One dragged past the bar's end, to `x` of it: resolves to whether it's on another screen's taskbar now.
+    slotOver: (key, x) => ipcRenderer.invoke('taskbar:slot-over', String(key), Number(x)),
     turnSlot: (key, on) => ipcRenderer.invoke('taskbar:slot-turn', String(key), on === true),
     saySlot: (kind, id, value) => ipcRenderer.invoke('taskbar:slot-say', String(kind), String(id),
       value && typeof value === 'object' ? { text: value.text, sub: value.sub, title: value.title, image: typeof value.image === 'string' ? value.image : null, dim: value.dim === true } : null),
@@ -365,6 +367,8 @@ contextBridge.exposeInMainWorld('atmosCore', {
   display: {
     get: ()      => ipcRenderer.invoke('display:get'),
     set: percent => ipcRenderer.invoke('display:set', Number(percent)),
+    // The main screen, by its connector's name, with several.
+    setMain: name => ipcRenderer.invoke('display:set-main', String(name)),
     // The taskbar hiding itself (display.conf; Hyprland's kept space).
     setAutohide: on  => ipcRenderer.invoke('display:set-autohide', on === true),
     taskbar:     ()  => ipcRenderer.invoke('display:taskbar'),
@@ -575,6 +579,8 @@ contextBridge.exposeInMainWorld('atmosCore', {
       searchStart: (tab, ask) => call('files:search-start', String(tab), ask),
       searchCancel: id => call('files:search-cancel', String(id)),
       cancel: () => call('files:cancel'),
+      // The name of the text with changes not saved here, or null (asked about before Atmos goes: leaving.cjs).
+      unsaved: name => call('files:unsaved', name === null ? null : String(name)),
       undo: () => call('files:undo'),
       watch: (tab, where) => call('files:watch', String(tab), where),
       unwatch: tab => call('files:unwatch', String(tab)),

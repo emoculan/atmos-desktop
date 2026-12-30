@@ -1968,7 +1968,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     drawTransfer();
     const done = results.filter(result => result.ok).length;
     const cancelled = results.some(result => result.code === 'ECANCELED');
-    const problem = cancelled ? 'Cancelled: what was being copied went to the Trash' : failures(results, how === 'move' ? 'moved' : 'copied');
+    const problem = cancelled ? 'Cancelled: nothing half copied was left there' : failures(results, how === 'move' ? 'moved' : 'copied');
     notice(problem || t(how === 'move' ? '{count} moved' : '{count} copied', { count: countLabel(done) }), done ? { label: 'Undo', run: undo } : null);
     // Every tab showing where they went (what's new chosen) or where they came from.
     const made = results.filter(result => result.ok && M.samePath(M.parentOf(result.to), where)).map(result => M.keyOf(M.baseOf(result.to)));
@@ -2536,7 +2536,8 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
   }
   bar.addEventListener('keydown', event => {
     event.stopPropagation();
-    const ctrl = event.ctrlKey || event.metaKey, lower = event.key.toLowerCase();
+    if (event.metaKey) return;
+    const ctrl = event.ctrlKey, lower = event.key.toLowerCase();
     if (ctrl && lower === 'f' && event.shiftKey) { event.preventDefault(); setSubfolders(!(active.subfolders || active.location.kind === 'search')); return; }
     if (ctrl && lower === 'f') { event.preventDefault(); editSearch(); return; }
     if (ctrl && lower === 'l') { event.preventDefault(); editPath(); return; }
@@ -2579,12 +2580,23 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     else if (button.dataset.act === 'subfolders') setSubfolders(!(active.subfolders || active.location.kind === 'search'));
   });
   // The mouse's own back and forward buttons.
-  // The window closing with a text's changes not saved: asked first, then closed (panel-window-host.cjs lets it wait).
+  // The window closing with a text's changes not saved, or a copy going: asked first, then closed (panel-window-host.cjs lets it wait).
+  let leaving = null; // being asked, or 'yes'
   window.addEventListener('beforeunload', event => {
-    if (!preview.dirty) return;
+    if (leaving === 'yes' || !(preview.dirty || transfer || tool)) return;
     event.preventDefault();
-    void preview.settle().then(gone => { if (gone) closeWindow(); });
+    leaving ??= mayGo().catch(() => false).then(goes => { leaving = goes ? 'yes' : null; if (goes) closeWindow(); });
   });
+  async function mayGo() {
+    if (!await preview.settle()) return false;
+    if (!transfer && !tool) return true;
+    const choice = await dialog({
+      title: transfer ? t('Still {action}', { action: transfer.label.charAt(0).toLowerCase() + transfer.label.slice(1) }) : 'Still working on something',
+      text: 'Closing Files stops it. What isn\u2019t finished is left out.',
+      buttons: [{ id: 'stop', label: 'Stop and close', danger: true }, { id: 'stay', label: 'Keep going', primary: true }],
+    });
+    return choice === 'stop';
+  }
   root.addEventListener('mouseup', event => {
     if (event.button === 3) { event.preventDefault(); back(active); }
     if (event.button === 4) { event.preventDefault(); forward(active); }
@@ -2592,9 +2604,10 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
 
   // ── Keys ──────────────────────────────────────────────────────────────────
   root.addEventListener('keydown', event => {
-    if (!active || event.defaultPrevented) return;
+    // With Super it's the desktop's, or nothing.
+    if (!active || event.defaultPrevented || event.metaKey) return;
     const tab = active;
-    const ctrl = event.ctrlKey || event.metaKey;
+    const ctrl = event.ctrlKey;
     const key = event.key;
     const run = action => { event.preventDefault(); action(); };
     if (event.target.closest?.('input, textarea')) return;
