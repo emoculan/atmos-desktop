@@ -1,0 +1,15 @@
+f649a951201202d1cf7281885d42eea38db8db31
+core/system/files/files-app.js
+scripts/e2e/files-view.cjs
+
+Auto-merging core/preload.js
+Auto-merging core/system/files/files-app.js
+CONFLICT (content): Merge conflict in core/system/files/files-app.js
+Auto-merging core/system/files/files.css
+Auto-merging core/system/files/host/files-host.cjs
+Auto-merging core/system/files/host/files-main.cjs
+Auto-merging core/system/files/model.js
+Auto-merging core/system/files/preview.js
+Auto-merging core/system/files/text.js
+Auto-merging scripts/e2e/files-view.cjs
+CONFLICT (content): Merge conflict in scripts/e2e/files-view.cjs

@@ -1,0 +1,44 @@
+(node:12628) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file://<repo>/core/system/files/i18n.js is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to <repo>/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ the language tag is normalised: tr, tr_TR, tr-TR and regional variants are Turkish (1.532925ms)
+✔ Turkish translator: catalogs, interpolation, counts, error codes and type labels (9.499039ms)
+✔ the combined bar, drive switches and conversion controls keep their Turkish labels (0.239879ms)
+✔ English translator keeps the source strings and English plurals (0.660332ms)
+✔ every Turkish catalog value is non-empty and keeps the English placeholders (1.720611ms)
+✔ an explicit language override is honoured before navigator languages (0.832709ms)
+(node:12629) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file://<repo>/core/js/sdk/tab-drag.js is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to <repo>/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ Places move vertically including Home and Trash; a drop never opens a folder (2.630203ms)
+✔ Places: Escape, blur, lost capture and dropping outside cancel without reordering (1.061222ms)
+✔ your folders from user-dirs.dirs: $HOME expanded, one set to home itself left out, the rest the usual names (0.986048ms)
+✔ drives: real file systems mounted for you, not the system's (0.312445ms)
+✔ bookmarks: GTK's file:// lines read, others kept as they are, written back the same way (0.530545ms)
+✔ a bookmark of a name that isn't UTF-8, and a UTF-8 label, round-trip (0.126076ms)
+✔ numbered names: before the extension for a file, at the end for a folder or a dotfile (4.300827ms)
+getfattr: Removing leading '/' from absolute path names
+✔ copy: a folder with its modes, times, symlinks and extended attributes (tags), with progress (8.239819ms)
+✔ copy onto itself: beside it as "name (2)", never asked (1.452909ms)
+✔ what's in the way: skipped, kept both, or replaced (the old one to the Trash, never overwritten) (3.76775ms)
+✔ replacing a folder with something inside it: refused, the folder untouched; a source gone meanwhile trashes nothing (0.961437ms)
+✔ a paste that fails after what was there went to the Trash can still be undone (0.679995ms)
+✔ progress ends full when items are skipped (keep the one there) or fail: their bytes count as done (1.599786ms)
+✔ move on one drive: a rename (the same file); a folder into itself refused; a plan is its window's (1.09986ms)
+✔ move to another drive: copied, then the original to the Trash (1.364924ms)
+✔ cancel: cp stopped (by its own handle), and what it made goes to the Trash (1.21013ms)
+✔ an item whose path isn't UTF-8 isn't copied (cp takes text), but moves on its drive (0.771084ms)
+✔ a move takes only what Files may change; a copy may read from anywhere it reads (1.09039ms)
+✔ a replace whose copy fails half way: undo clears the half made and puts back what was there (1.62283ms)
+✔ cancelled before cp has begun: nothing is copied, and undo has what was replaced (0.68934ms)
+✔ a long name numbered is cut between characters, so its copy can be made (1.406269ms)
+ℹ tests 27
+ℹ suites 0
+ℹ pass 27
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 70.720811

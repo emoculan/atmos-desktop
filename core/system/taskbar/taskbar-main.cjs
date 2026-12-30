@@ -78,6 +78,7 @@ function createTaskbarMain({
   const _taskbarSlots = () => (_slotsStore ??= createTaskbarSlots({
     file: path.join(app.getPath('userData'), 'taskbar-slots.json'),
     known: _knownSlots,
+    screens: () => _shell()?.screens() ?? [],
     centred: () => { try { return /^taskbar-centre 1$/m.test(fs.readFileSync(path.join(app.getPath('userData'), 'display.conf'), 'utf8')); } catch { return false; } },
     tell: list => { for (const contents of _roles.contentsOf([ROLE.shell, ROLE.desktop])) contents.send('shell:message', 'slots', { list }); },
   }));
@@ -88,6 +89,13 @@ function createTaskbarMain({
   }
   _page.handle('taskbar:slots', [ROLE.shell, ROLE.desktop], () => _taskbarSlots().drawn());
   _page.handle('taskbar:arrange-slots', [ROLE.shell, ROLE.desktop], (_event, keys, places) => _taskbarSlots().arrange(keys, places));
+  // One dragged past the bar's end, to `x` of it: on that screen's taskbar from now, or back. Whether it's on another.
+  _page.handle('taskbar:slot-over', [ROLE.shell], (event, key, x) => {
+    const over = Number.isFinite(x) && _shell()?.taskbarAt(event.sender, x);
+    // Still on its own, as it was.
+    if (over && over.own && (_taskbarSlots().drawn().find(slot => slot.key === key)?.screen ?? null) === over.screen) return false;
+    return !!over && _taskbarSlots().moveTo(key, over.screen, over.side) && !over.own;
+  });
   // A click on one that takes it itself ("click" in contributes.taskbar): to its frames (extension-frame-host.js).
   _page.handle('taskbar:slot-click', [ROLE.shell, ROLE.desktop], (_event, key) => {
     if (!_taskbarSlots().drawn().some(slot => slot.key === key && slot.click && slot.shows)) return false;
@@ -123,7 +131,7 @@ function createTaskbarMain({
     _toShell('flyout', { type: 'hide' }); // closes its page too
     _shell()?.hideFlyout(focus);
   }
-  function _openSlotPopup({ data, anchor }) {
+  function _openSlotPopup({ data, anchor, from }) {
     const entry = _framedEntries().find(item => refOf(item) === data.key);
     const slot = entry && frames.describeSlot(entry, _filesOf(entry));
     const win = _shell()?.windowOf('flyout');
@@ -134,7 +142,7 @@ function createTaskbarMain({
       defaultFontFamily: _fontDefaults(),
     } });
     view.setBackgroundColor('#00000000');
-    const popup = { key: data.key, view, win, width: slot.popup.width, height: 0, anchor, shown: 0, takenBack: false };
+    const popup = { key: data.key, view, win, width: slot.popup.width, height: 0, anchor, from, shown: 0, takenBack: false };
     _roles.assign(view.webContents, { role: ROLE.panel, extensions: [data.key], panel: `slot:${entry.id}` });
     // The keyboard gone to another window: closed, unless it's Hyprland settling as it opens (keyboard-grace.js).
     popup.blurred = () => {
@@ -166,7 +174,7 @@ function createTaskbarMain({
       popup.shown = Date.now();
       clearTimeout(popup.late);
       _shell()?.flyoutSize({ width: popup.width + 2, height: popup.height + 2 });
-      _shell()?.showFlyout({ anchor: popup.anchor, align: 'right' });
+      _shell()?.showFlyout({ anchor: popup.anchor, align: 'right', from: popup.from });
       _focusSlotPopup(popup);
     }
     return true;

@@ -8,6 +8,7 @@
  *   createShellMain({ electron, roles, ROLE, coreDir, ... })
  *     shellMode(), windows(), clipboard()   main.js's own, as they are now
  *     switcher, panels    switcher-main.cjs's and panel-windows-main.cjs's: started with it
+ *     onScreens()         another screen's taskbar there, or gone
  *     opened(shell)       the shell's windows, once made
  *   → { start }
  */
@@ -21,7 +22,7 @@ function createShellMain({
   electron, roles: _roles, ROLE, coreDir, shellMode: _shellMode, windows: _windows, shellGuard: _shellGuard, shellCache: _shellCache, toShell: _toShell,
   relaunchAtmos: _relaunchAtmos, hyprEvalOften: _hyprEvalOften, hyprEvalOk: _hyprEvalOk, hyprMonitors: _hyprMonitors,
   fontDefaults: _fontDefaults, tellKeptSpace: _tellKeptSpace, tellTaskbarApps: _tellTaskbarApps, filesMain: _filesMain,
-  clipboardHistory: _clipboardHistory, clipboard: _clipboard, clipboardHidden: _clipboardHidden, switcher: _switcher, panels: _panels, opened: _opened,
+  clipboardHistory: _clipboardHistory, clipboard: _clipboard, clipboardHidden: _clipboardHidden, switcher: _switcher, panels: _panels, opened: _opened, onScreens = () => {},
 }) {
   const { app, BrowserWindow } = electron;
   let _shell = null;
@@ -42,16 +43,17 @@ function createShellMain({
       // The snap layouts flyout gone by itself (the pointer left it): its page emptied.
       onFlyoutGone: () => { _clipboardHidden(); _toShell('flyout', { type: 'hide' }); },
       // The launcher standing on the taskbar (or not): the taskbar draws no edge under it.
-      onBarJoin: (join, onTaskbar) => {
-        _shellCache.set('bar-join', { join, onTaskbar });
-        _toShell('bar-join', { join, onTaskbar });
+      onBarJoin: (join, onTaskbar, screen) => {
+        _shellCache.set('bar-join', { join, onTaskbar, screen });
+        _toShell('bar-join', { join, onTaskbar, screen });
         // The edge light along the launcher and the taskbar as one shape (the compositor's src/atmos/rim.cpp): what it shows, or nothing.
         void _hyprEvalOften(hyprLua.launcherShape(join)).catch(() => {});
       },
+      onScreens,
       hyprEval: _hyprEvalOk,
       readScreen: async () => {
         const monitor = readMonitor((await _hyprMonitors()).stdout);
-        return { width: Math.round(monitor.width / monitor.scale), height: Math.round(monitor.height / monitor.scale) };
+        return { id: monitor.id, others: monitor.others, width: Math.round(monitor.width / monitor.scale), height: Math.round(monitor.height / monitor.scale) };
       },
     });
     _opened(_shell);

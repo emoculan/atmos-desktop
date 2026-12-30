@@ -34,6 +34,17 @@ test('Turkish translator: catalogs, interpolation, counts, error codes and type 
   assert.equal(tr.typeLabel('PDF document'), 'PDF belgesi');
 });
 
+test('Turkish transfers distinguish a discarded copy, a partial folder and lost metadata', async () => {
+  const { t, count, errorText } = (await load()).createTranslator('tr');
+  assert.equal(t('Cancelled: nothing half copied was left there'), 'İptal edildi: hedefte yarım kalmış kopya bırakılmadı');
+  assert.match(errorText('ECOPY'), /yarım kalmış kopya bırakılmadı/);
+  assert.match(errorText('EPARTIAL'), /\(incomplete\).*klasör/);
+  assert.match(errorText('EBARE'), /[Kk]opyalandı.*tarih.*izin/);
+  assert.equal(t('{count} copied', { count: count(2) }), '2 öğe kopyalandı');
+  assert.equal(t('{count} moved', { count: count(1) }), '1 öğe taşındı');
+  assert.equal(t('Still {action}', { action: t('Copying {count}', { count: count(2) }) }), 'Hâlâ 2 öğe kopyalanıyor');
+});
+
 test('the combined bar, drive switches and conversion controls keep their Turkish labels', async () => {
   const { t, count } = (await load()).createTranslator('tr');
   assert.equal(t('Search, or a path'), 'Arama veya dosya yolu');

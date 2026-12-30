@@ -64,11 +64,18 @@ const withWindow = (addr, body) =>
 
 // ── The display (display-scale.cjs) ─────────────────────────────────────────
 
-/** A scale of `steps`/120: only an integer goes in. */
+/** The main screen's scale, of `steps`/120: only an integer goes in. */
 function scale(steps) {
   if (!Number.isInteger(steps) || steps < 120 || steps > 360) throw new HyprArgumentError('Not a scale');
-  return `hl.monitor({ output = "", scale = ${steps}/120 })`;
+  return `if atmosScreens then atmosScreens.set({ scale = ${steps}/120 }) end`;
 }
+/** The main screen, by its connector's name (DP-1): hyprland.lua atmosScreens puts it at 0,0, the taskbar's space on it. */
+const SCREEN_NAME = /^[A-Za-z0-9-]{1,32}$/;
+function screenName(name) {
+  if (typeof name !== 'string' || !SCREEN_NAME.test(name)) throw new HyprArgumentError('Not a screen');
+  return name;
+}
+const mainScreen = name => `if atmosScreens then atmosScreens.set({ main = "${screenName(name)}" }) end`;
 
 /**
  * The mouse at a scale of `steps`/120: one count, one real pixel, as
@@ -123,12 +130,12 @@ function keyboard(layout, variant = '') {
 }
 
 /**
- * The screen's kept space: the taskbar's along the bottom (all of it, or none
+ * Each screen's kept space: the taskbar's along the bottom (all of it, or none
  * while it hides itself), so maximised and snapped windows stop above it. A
  * fullscreen window covers it. The sides are kept clear (0).
  */
 function reserved(autohide) {
-  return `hl.monitor({ output = "", reserved_area = { bottom = ${autohide === true ? 0 : TASKBAR_HEIGHT} } })`;
+  return `if atmosScreens then atmosScreens.set({ autohide = ${autohide === true} }) end`;
 }
 
 /** A window's corners square, whatever its rule says (the launcher's: it stands on the taskbar). */
@@ -150,6 +157,8 @@ const cursorVisible = visible => (visible === true
 const luaReport = () => 'local a = atmosLua; error(string.format("atmos-lua %d %s %s", a.contract, a.sum and string.format("%d", a.sum) or "-", a.path or "-"), 0)';
 // ── Windows (the window model, the shell) ───────────────────────────────────
 
+/** The pointer looked at again where it is: a window come under it while it's still hears the next press, not the one beneath. */
+const pointerAgain = () => 'local at = hl.get_cursor_pos(); if at then hl.dispatch(hl.dsp.cursor.move({ x = at.x, y = at.y })) end';
 const focusWindow = addr => withWindow(addr, 'hl.dispatch(hl.dsp.focus({ window = w }))');
 /**
  * The desktop as a canvas: a press on the bare desktop, still held. hyprland.lua (atmosCanvas.grab) says which windows
@@ -297,7 +306,7 @@ const pinWindow = addr => withWindow(addr, "hl.dispatch(hl.dsp.window.pin({ acti
  * from Atmos alone, by address (own-windows.cjs), never by a title or class,
  * which any app chooses.
  */
-const ATMOS_ROLES = Object.freeze(['desktop', 'taskbar', 'bar', 'switcher', 'flyout', 'snip', 'leave']);
+const ATMOS_ROLES = Object.freeze(['desktop', 'taskbar', 'bar', 'switcher', 'flyout', 'snip', 'leave', 'wallpaper']);
 /** One of Atmos's own windows, with its role: only while it's there (Lua forgets it as it closes). */
 // …and its Backdrop Shadow as Settings has it for that role (hyprland.lua atmosShadow), as it becomes one.
 // The other roles cast none, even where "every window" gave them one as they opened, before Atmos could say whose
@@ -326,12 +335,15 @@ const forgetAtmos = addr => `if atmosWindows then atmosWindows['${address(addr)}
 /**
  * A shell window's place, kept by hyprland.lua (atmosShell.keep): if it's
  * ever moved or resized by anything but Atmos (a drag at its edge), it's
- * put back at once. Nothing where hyprland.lua is older and has no keeper.
+ * put back at once. `screen`: another than the main one, which it stays on. Nothing where hyprland.lua is older and has no keeper.
  */
-function keepWindow(addr, { x, y, width, height }) {
+function keepWindow(addr, { x, y, width, height, screen }) {
   const numbers = [integer(x, -65535, 65535, 'a position'), integer(y, -65535, 65535, 'a position'), integer(width, 1, 65535, 'a width'), integer(height, 1, 65535, 'a height')];
-  return withWindow(addr, `if atmosShell and atmosShell.keep then atmosShell.keep(w, ${numbers.join(', ')}) end`);
+  return withWindow(addr, `if atmosShell and atmosShell.keep then atmosShell.keep(w, ${numbers.join(', ')}${screen ? `, '${screenName(screen)}'` : ''}) end`);
 }
+
+/** Another screen's wallpaper: under every window, and never given the keyboard (a click on it would bring it over them). */
+const underAll = addr => withWindow(addr, "hl.dispatch(hl.dsp.window.set_prop({ prop = 'no_focus', value = '1', window = w })); hl.dispatch(hl.dsp.window.alter_zorder({ mode = 'bottom', window = w }))");
 
 /** A shell popup with the keyboard (the command bar, a taskbar flyout) open or not: while one is, the keyboard doesn't move with the mouse (hyprland.lua atmosShell.barOpen; shell-host.cjs holdsKeyboard). */
 const barOpen = open => `if atmosShell and atmosShell.barOpen then atmosShell.barOpen(${open === true ? 'true' : 'false'}) end`;
@@ -384,7 +396,7 @@ function placeOnOpen(places, pid) {
     + 'atmosShell.opened = function() if opened then opened() end; for _, c in ipairs(hl.get_windows()) do '
     + 'local p = c.address and c.class == "atmos" and c.pid == atmosOpening.pid and not atmosOpening.done[c.address] and atmosOpening.wanted[c.title]; '
     + 'if c.address then atmosOpening.done[c.address] = true end; '
-    + 'if p then atmosOpening.placed[c.address] = true; hl.dispatch(hl.dsp.window.resize({ x = p.width, y = p.height, window = c })); hl.dispatch(hl.dsp.window.move({ x = p.x, y = p.y, window = c })); '
+    + 'if p then atmosOpening.placed[c.address] = true; if atmosScreens then atmosScreens.bring(c) end; hl.dispatch(hl.dsp.window.resize({ x = p.width, y = p.height, window = c })); hl.dispatch(hl.dsp.window.move({ x = p.x, y = p.y, window = c })); '
     + 'if p.max and atmosMax and atmosMax.maximise then atmosMax.last[c.address] = { x = p.x, y = p.y, width = p.width, height = p.height }; atmosMax.maximise(c) end end '
     + 'end end end; '
     + `if atmosOpening then atmosOpening.wanted = { ${wanted.join(', ')} }; atmosOpening.pid = ${self} end`;
@@ -401,7 +413,7 @@ const squareSignal = () => 'if atmosMax and atmosMax.squareCorners and not atmos
   + 'if changed or next(before) ~= nil then hl.exec_cmd("/usr/bin/atmos-control square") end end end';
 /** A window placed as Atmos found it mapped, unless the open hook (placeOnOpen) placed it already. */
 function placeUnlessOpened(addr, { x, y, width, height }, maximised) {
-  const place = `hl.dispatch(hl.dsp.window.resize({ x = ${integer(width, 1, 65535, 'a width')}, y = ${integer(height, 1, 65535, 'a height')}, window = w })); hl.dispatch(hl.dsp.window.move({ x = ${integer(x, -65535, 65535, 'a position')}, y = ${integer(y, -65535, 65535, 'a position')}, window = w }))`;
+  const place = `if atmosScreens then atmosScreens.bring(w) end; hl.dispatch(hl.dsp.window.resize({ x = ${integer(width, 1, 65535, 'a width')}, y = ${integer(height, 1, 65535, 'a height')}, window = w })); hl.dispatch(hl.dsp.window.move({ x = ${integer(x, -65535, 65535, 'a position')}, y = ${integer(y, -65535, 65535, 'a position')}, window = w }))`;
   const max = maximised ? '; if atmosMax and atmosMax.max and atmosMax.maximise and not atmosMax.max[w.address] then atmosMax.maximise(w) end' : '';
   return withWindow(addr, `if not (atmosOpening and atmosOpening.placed and atmosOpening.placed[w.address]) then ${place}${max} end`);
 }
@@ -435,7 +447,7 @@ function windowGrid(points) {
 }
 
 module.exports = {
-  ADDRESS, SPECIAL_WORKSPACES, TASKBAR_HEIGHT, HYPRCTL, OWN_HYPRCTL, hyprctlOn,
+  ADDRESS, SPECIAL_WORKSPACES, GAMES_WORKSPACE, TASKBAR_HEIGHT, HYPRCTL, OWN_HYPRCTL, hyprctlOn,
   DESKTOP_ID, SNAP_ZONES, ATMOS_ROLES, PID_MAX,
-  lua: { squareWindow, noBlurWindow, blurWindow, snapWindow, scale, pointer, keyboard, reserved, windowGrid, cursorVisible, luaReport, focusWindow, canvasGrab, canvasZoom, canvasFit, orderRead, orderGo, orderUndo, showDesktop, launcherShape, raiseWindow, maximiseWindow, placeOnOpen, placeUnlessOpened, squareSignal, workArea, rescue, shellPaused, blur, corners, mouse, shadow, barStyle, closeWindow, paste, pinWindow, placeWindow, keepWindow, registerAtmos, forgetAtmos, switcherKeys, leaveOpen, barOpen, fullscreen, toWorkspace, launchApp },
+  lua: { underAll, squareWindow, noBlurWindow, blurWindow, snapWindow, scale, mainScreen, pointer, keyboard, reserved, windowGrid, cursorVisible, luaReport, focusWindow, pointerAgain, canvasGrab, canvasZoom, canvasFit, orderRead, orderGo, orderUndo, showDesktop, launcherShape, raiseWindow, maximiseWindow, placeOnOpen, placeUnlessOpened, squareSignal, workArea, rescue, shellPaused, blur, corners, mouse, shadow, barStyle, closeWindow, paste, pinWindow, placeWindow, keepWindow, registerAtmos, forgetAtmos, switcherKeys, leaveOpen, barOpen, fullscreen, toWorkspace, launchApp },
 };

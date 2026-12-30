@@ -1,0 +1,40 @@
+(node:15468) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file://<repo>/core/system/files/i18n.js is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to <repo>/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ the language tag is normalised: tr, tr_TR, tr-TR and regional variants are Turkish (1.523906ms)
+✔ Turkish translator: catalogs, interpolation, counts, error codes and type labels (11.643215ms)
+✖ Turkish transfers distinguish a discarded copy, a partial folder and lost metadata (0.655638ms)
+✔ the combined bar, drive switches and conversion controls keep their Turkish labels (0.158098ms)
+✔ English translator keeps the source strings and English plurals (0.177339ms)
+✔ every Turkish catalog value is non-empty and keeps the English placeholders (1.625776ms)
+✔ an explicit language override is honoured before navigator languages (0.81719ms)
+ℹ tests 7
+ℹ suites 0
+ℹ pass 6
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 49.873773
+
+✖ failing tests:
+
+test at core/system/files/files-i18n.test.cjs:37:1
+✖ Turkish transfers distinguish a discarded copy, a partial folder and lost metadata (0.655638ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+
+  + 'Cancelled: nothing half copied was left there'
+  - 'İptal edildi: hedefte yarım kalmış kopya bırakılmadı'
+
+      at TestContext.<anonymous> (<repo>/core/system/files/files-i18n.test.cjs:39:10)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'Cancelled: nothing half copied was left there',
+    expected: 'İptal edildi: hedefte yarım kalmış kopya bırakılmadı',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

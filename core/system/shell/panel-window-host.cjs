@@ -144,7 +144,7 @@ function createCloseChoices(file) {
 function createPanelWindowHost({
   BrowserWindow, roles, ROLE, preload, fontDefaults = () => ({}), geometry, model, hyprEval, area, specs,
   bringForward, minimise, onClosed = () => {}, beforeInput = () => {}, log = () => {}, warn = message => console.warn(message),
-  closesFile = null, onApps = () => {}, onWindow = () => {}, closePages = null, resumeQuit = () => {},
+  closesFile = null, onApps = () => {}, onWindow = () => {}, closePages = null, holdClose = () => false, resumeQuit = () => {},
   adoptable = () => [], actedJustNow = () => false, selfPid = process.pid,
 }) {
   const open = new Map(); // panel id -> { win, contents, placed, hidden, quitting }
@@ -220,6 +220,8 @@ function createPanelWindowHost({
         hide(id);
         return;
       }
+      // Something in it would be lost (an install in the Terminal): said, and it stays; closed again, it goes.
+      if (!stopping && holdClose(contents)) { event.preventDefault(); return; }
       closing = true;
       // Its web pages close first, as Chrome closes a tab (their last events:
       // sites save what they keep then); then the window.
@@ -255,7 +257,7 @@ function createPanelWindowHost({
 
   /** Whether a window fills the work area (maximised, Atmos's way), from the window model; null if unknown. */
   function fillsArea(window) {
-    const a = area?.();
+    const a = area?.(window);
     if (!a || !Array.isArray(window.at) || !Array.isArray(window.size)) return null;
     const near = (x, y) => Math.abs(x - y) <= 2;
     return near(a.x, window.at[0]) && near(a.y, window.at[1]) && near(a.width, window.size[0]) && near(a.height, window.size[1]);

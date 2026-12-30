@@ -83,6 +83,14 @@ export function openText({ api, host, path, name, read, ask, head, onEscape = ()
     stateEl.textContent = t(stateLabel({ writable, dirty: dirty(), saved }));
     saveButton.hidden = !dirty();
     look.classList.toggle('files-text-dirty', dirty());
+    tell();
+  }
+  // Atmos knows while there are changes, so leaving it asks too.
+  let told = false;
+  function tell(now = dirty()) {
+    if (now === told) return;
+    told = now;
+    api.unsaved?.(now ? displayOf(name) : null)?.catch(() => {});
   }
   area.addEventListener('input', () => { saved = false; draw(); });
   const bar = look.querySelector('.files-text-bar');
@@ -154,6 +162,7 @@ export function openText({ api, host, path, name, read, ask, head, onEscape = ()
     }
     if (closed) return;
     closed = true;
+    tell();
     clearTimeout(savedTimer);
     look.remove();
     bar.remove();
@@ -163,7 +172,8 @@ export function openText({ api, host, path, name, read, ask, head, onEscape = ()
   saveButton.addEventListener('click', () => { void save().then(focusText); });
   const onKey = event => {
     event.stopPropagation();
-    const ctrl = event.ctrlKey || event.metaKey;
+    if (event.metaKey) return;
+    const ctrl = event.ctrlKey;
     if (event.key === 'Escape') { event.preventDefault(); onEscape(); return; }
     if (ctrl && !event.altKey && event.key.toLowerCase() === 's') { event.preventDefault(); void save(); return; }
     // Tab: a tab in the text (the browser's own insert, so Ctrl+Z takes it back), not the next button.
@@ -176,5 +186,5 @@ export function openText({ api, host, path, name, read, ask, head, onEscape = ()
   bar.addEventListener('keydown', onKey);
 
   draw();
-  return { close, gone: () => history?.close(), get dirty() { return dirty(); }, get closed() { return closed; } };
+  return { close, gone: () => { tell(false); history?.close(); }, get dirty() { return dirty(); }, get closed() { return closed; } };
 }

@@ -1,0 +1,4 @@
+PASS filtered multi-file attachment
+PASS folder, save as, cancel, window close
+PASS manager switch and concurrent picker close
+PASS XDG desktop portal → cold Files → selected URIs
