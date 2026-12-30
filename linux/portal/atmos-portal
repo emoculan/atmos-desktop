@@ -183,15 +183,18 @@ class Asked:
                 pass
 
 
-def ask_atmos(asked, request, path):
+def ask_atmos(asked, request, path, connect=None):
     """Atmos's one-line answer to `request`, or None (not there, or no answer); cancelled once it's closed."""
     # Closed (Request.Close) before it got this far: Atmos is never asked, no chooser shown.
     if asked.closed:
         return {'response': 1}
     try:
-        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        sock.settimeout(CONNECT_SECONDS)
-        sock.connect(path)
+        if connect:
+            sock = connect(asked)
+        else:
+            sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            sock.settimeout(CONNECT_SECONDS)
+            sock.connect(path)
     except OSError:
         return None
     asked.sock = sock
@@ -220,7 +223,9 @@ def ask_atmos(asked, request, path):
 
 
 class Portal:
-    def __init__(self, connection, release, leave):
+    def __init__(self, connection, release, leave, fallback, connect):
+        self.fallback = fallback
+        self.connect = connect
         self.connection = connection
         self.release, self.leave = release, leave
         self.released = False
@@ -291,12 +296,12 @@ class Portal:
             request = request_of(method, app_id, title, options, byte_options)
         except (KeyError, TypeError, ValueError):
             request = None
-        if request is None:
+        if request is None or (self.connect and options.get('choices')):
             self.forward(asked, method, params, invocation)
             return
 
         def work():
-            answer = ask_atmos(asked, request, socket_path())
+            answer = ask_atmos(asked, request, socket_path(), self.connect)
             GLib.idle_add(self.answered, asked, method, params, invocation, request, answer)
 
         threading.Thread(target=work, daemon=True).start()
@@ -312,7 +317,7 @@ class Portal:
         return False
 
     def forward(self, asked, method, params, invocation):
-        """The request given to GTK's backend, its answer returned as it comes."""
+        """The request given to the fallback backend, its answer returned as it comes."""
         asked.forwarded = True
 
         def done(connection, result):
@@ -323,7 +328,7 @@ class Portal:
             self.finish(asked)
             invocation.return_value(reply)
 
-        self.connection.call(GTK_NAME, OBJECT_PATH, CHOOSER, method, params, GLib.VariantType.new('(ua{sv})'),
+        self.connection.call(self.fallback, OBJECT_PATH, CHOOSER, method, params, GLib.VariantType.new('(ua{sv})'),
                              Gio.DBusCallFlags.NONE, GLib.MAXINT, None, done)
 
     def on_request(self, connection, sender, path, interface, method, params, invocation):
@@ -333,7 +338,7 @@ class Portal:
         asked = self.asked.get(path)
         if asked is not None and method == 'Close':
             if asked.forwarded:
-                connection.call(GTK_NAME, path, REQUEST, 'Close', None, None, Gio.DBusCallFlags.NONE, -1, None, None)
+                connection.call(self.fallback, path, REQUEST, 'Close', None, None, Gio.DBusCallFlags.NONE, -1, None, None)
             else:
                 asked.close()
         invocation.return_value(None)
@@ -346,17 +351,17 @@ class Portal:
         self.rest()
 
 
-def main():
+def main(bus_name=BUS_NAME, fallback=GTK_NAME, connect=None):
     loop = GLib.MainLoop()
     portal = {}
 
     def acquired(connection, name):
-        portal['it'] = Portal(connection, lambda: Gio.bus_unown_name(portal['name']), loop.quit)
+        portal['it'] = Portal(connection, lambda: Gio.bus_unown_name(portal['name']), loop.quit, fallback, connect)
 
     def lost(connection, name):
         loop.quit()
 
-    portal['name'] = Gio.bus_own_name(Gio.BusType.SESSION, BUS_NAME, Gio.BusNameOwnerFlags.NONE, acquired, None, lost)
+    portal['name'] = Gio.bus_own_name(Gio.BusType.SESSION, bus_name, Gio.BusNameOwnerFlags.NONE, acquired, None, lost)
     loop.run()
     return 0
 

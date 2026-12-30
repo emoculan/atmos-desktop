@@ -1,8 +1,8 @@
 # Standalone Atmos Files
 
 The `linux/atmos-files-standalone/` directory runs **Atmos Files** on its own,
-without the Atmos session or compositor: one Electron window, the Files
-window, on KDE Plasma (or another desktop). It is a fork helper, separate
+without the Atmos session or compositor: the Files window on KDE Plasma
+(or another desktop), plus an optional file chooser on KDE. It is a fork helper, separate
 from the upstream Atmos desktop package.
 
 Use the [signed fork channel](ATMOS_FILES_RELEASE.md) for builds from `atmos-files`. The upstream channel described below remains available for installations without the fork marker.
@@ -40,6 +40,49 @@ left as explicit steps so an existing file manager keeps working until then.
 The update service runs with systemd sandboxing and can write only to
 `~/.local/share/atmos-files` (plus its private temporary directory); the timer
 definition is unchanged.
+
+## Optional system file chooser (KDE)
+
+This is separate from opening folders with `inode/directory`. Requires the fork
+runner with picker support, `python-gobject`, `xdg-desktop-portal-kde`, and an
+XDG desktop portal that searches the user's data directory (tested on 1.22.2).
+For an existing installation, run the **matching fork checkout's**
+`linux/atmos-files-standalone/install.sh --fork` once to install the helper,
+D-Bus activation file and two user units, then reload user units as above.
+The signed application updater does not replace those installer files. Installing
+alone does not opt in. An older installed runner cannot enable this preference.
+
+In the main Files window click the system drive (`/`), then **Use as system
+file chooser** in the preview panel (Turkish: **Sistem dosya seçicisi olarak
+kullan**). Or use the launcher:
+
+```sh
+atmos-files chooser status
+atmos-files chooser on
+atmos-files chooser off
+```
+
+Sign out and back in after switching. No running portal is restarted. The
+preference selects `atmosfiles` only for `org.freedesktop.impl.portal.FileChooser`
+in the user's `xdg-desktop-portal/kde-portals.conf`. It preserves other preferred
+backends, including secrets, notifications and screen sharing. `off` (also run
+before uninstall) restores the original bytes or removes the override if none
+existed. Manual edits to the managed file block replacement: compare it with
+`$XDG_CONFIG_HOME/atmos-files/chooser.json` (default `~/.config/atmos-files/`)
+before reconciling; the `routed` value is the expected managed content.
+
+Only portal clients are affected. File open, multiple files, a folder and save
+requests go to a separate Files picker window. The user bus activates the helper;
+it starts Files if necessary on a private `$XDG_RUNTIME_DIR/atmos-files/picker.sock`.
+If Files cannot start, is rolled back to an incompatible release, or cannot
+handle the request (for example, extra choice widgets), the helper forwards it
+to KDE. Cancelling is final. Native dialogs that bypass the portal do not change.
+
+For an isolated end-to-end test with a trusted **unpacked** fork runtime, use
+`python3 -I linux/tests/atmos-files-chooser-smoke.py ~/.local/share/atmos-files/current`.
+It copies the runtime, substitutes this checkout's code, and runs with a
+temporary profile, virtual KWin, private session bus and real XDG desktop portal.
+It exercises direct D-Bus activation, not the logged-in user's systemd manager.
 
 ## Commands
 

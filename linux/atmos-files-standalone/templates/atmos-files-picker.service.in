@@ -1,0 +1,15 @@
+[Unit]
+Description=Atmos Files on-demand picker window
+PartOf=graphical-session.target
+
+[Service]
+Type=exec
+ExecStart="@BIN@" --fg --portal-picker
+# This can also become the normal file manager: it needs the user's files, shared /tmp and JIT.
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK

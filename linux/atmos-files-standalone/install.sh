@@ -28,6 +28,11 @@ install -d "$BIN_DIR" "$DATA_DIR/patches" "$APP_DIR" "$DBUS_DIR" "$ICON_DIR" "$S
 install -m 0755 "$ROOT/atmos-files" "$BIN"
 install -m 0644 "$ROOT/files-standalone.js" "$DATA_DIR/files-standalone.js"
 install -m 0755 "$ROOT/filemanager1-dbus.py" "$DATA_DIR/filemanager1-dbus.py"
+install -m 0644 "$ROOT/chooser.py" "$ROOT/../portal/atmos-portal" "$DATA_DIR/"
+render "$ROOT/templates/org.freedesktop.impl.portal.desktop.atmosfiles.service.in" > "$DBUS_DIR/org.freedesktop.impl.portal.desktop.atmosfiles.service"
+for unit in atmos-files-portal.service atmos-files-picker.service; do
+  render "$ROOT/templates/$unit.in" > "$SYSTEMD_DIR/$unit"
+done
 install -m 0644 "$ROOT/atmos-files-icon.png" "$DATA_DIR/atmos-files-icon.png"
 install -m 0755 "$ROOT/patch-files-open.py" "$DATA_DIR/"
 install -m 0644 "$ROOT/verify-release.cjs" "$ROOT/verify-candidate.cjs" "$ROOT/trusted-keys.json" "$DATA_DIR/"

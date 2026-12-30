@@ -491,6 +491,9 @@ contextBridge.exposeInMainWorld('atmosCore', {
       return () => ipcRenderer.removeListener(channel, listener);
     };
     return {
+      ...(process.argv.includes('--system-file-chooser') ? {
+        systemChooser: (on = null) => call('files:system-chooser', on),
+      } : {}),
       places: () => call('files:places'),
       // A removable drive ejected (unmounted and powered off) by its mount point; the places changed (a drive came or went).
       eject: where => call('files:eject', String(where)),

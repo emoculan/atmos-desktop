@@ -40,6 +40,7 @@ Kullanım:
   atmos-files update [--notify]     Seçili kanaldaki imzalı sürümü SHA-256 ve aday testleriyle günceller
   atmos-files rollback              Bir önceki yedek sürüme geri döner
   atmos-files status                Yüklü sürüm, zamanlayıcı ve varsayılan dosya yöneticisi durumu
+  atmos-files chooser on|off|status KDE dosya seçicisini etkinleştirir, geri alır veya durumunu gösterir
   atmos-files uninstall             Atmos Files kurulumunu ve zamanlayıcıyı kaldırır
 EOF
 }
@@ -546,7 +547,15 @@ cmd_status() {
   printf 'Profil / Tercihler  : %s\n' "$CONFIG_DIR"
 }
 
+cmd_chooser() {
+  /usr/bin/python3 -I "$DATA_DIR/chooser.py" "$@"
+}
+
 cmd_uninstall() {
+  cmd_chooser off
+  rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/atmos-files-portal.service" \
+        "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/atmos-files-picker.service" \
+        "${XDG_DATA_HOME:-$HOME/.local/share}/dbus-1/services/org.freedesktop.impl.portal.desktop.atmosfiles.service"
   systemctl --user disable --now atmos-files-update.timer >/dev/null 2>&1 || true
   rm -f "$HOME/.config/systemd/user/atmos-files-update.timer" \
         "$HOME/.config/systemd/user/atmos-files-update.service" \
@@ -564,6 +573,7 @@ case "${1:-}" in
   update)     shift; cmd_update "$@" ;;
   rollback)   shift; cmd_rollback ;;
   status)     shift; cmd_status ;;
+  chooser)    shift; cmd_chooser "${1:-status}" ;;
   uninstall)  shift; cmd_uninstall ;;
   -h|--help)  usage ;;
   *)          cmd_launch "$@" ;;
