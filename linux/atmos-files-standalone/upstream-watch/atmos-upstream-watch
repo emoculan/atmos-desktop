@@ -4,7 +4,8 @@
 /*
  * Atmos Upstream Watch
  *
- * One lightweight pass:
+ * Fork installations check the signed release and workflow health only.
+ * Upstream installations also maintain a mirror and review source changes:
  *   - fetches samsaraserenade/atmos-desktop:desktop into a private bare cache
  *   - fast-forwards emoculan/atmos-desktop:desktop only when it is safe
  *   - checks conflicts against origin/atmos-files (fallback origin/feat/atmos-files)
@@ -1017,7 +1018,7 @@ function loadState() {
   return parsed;
 }
 
-function notifyUser(title, body, urgency = 'normal') {
+function notifyUser(title, body) {
   const safeTitle = clean(title, 120);
   const safeBody = String(redact(body)).replace(/\r/g, '').split('\n').map(line => line.slice(0, 300)).join('\n').slice(0, 1400);
   if (!CONFIG.notify) {
@@ -1026,7 +1027,7 @@ function notifyUser(title, body, urgency = 'normal') {
   }
   const result = runCmd('notify-send', [
     '-a', 'Atmos Upstream Watch',
-    '-u', urgency,
+    '-u', 'normal', '-t', '5000',
     '-i', 'dialog-information',
     '-h', 'string:desktop-entry:atmos-files',
     safeTitle,
@@ -1039,20 +1040,11 @@ function notifyUser(title, body, urgency = 'normal') {
   }
 }
 
-function buildSummary(state) {
-  const lines = [];
+function appendSourceSummary(lines, state) {
   const upstream = state.upstream || {};
   const sync = state.sync || {};
   const conflict = state.conflict || {};
-  const release = state.release || {};
   const prs = state.prs || {};
-  const lastRun = state.lastRun || {};
-  const events = state.recentEvents || [];
-  lines.push('# Atmos Upstream Watch — kalıcı özet');
-  lines.push('');
-  lines.push(`Son çalışma: ${localTime(lastRun.at)} (${lastRun.at || 'yok'})`);
-  lines.push(`Durum: ${lastRun.errors && lastRun.errors.length ? `HATA (${lastRun.errors.length})` : 'Tamam'}`);
-  lines.push('');
   lines.push('## Upstream desktop');
   lines.push(`- Depo: ${CONFIG.upstreamSlug} (${CONFIG.upstreamUrl})`);
   lines.push(`- Son commit: ${upstream.sha ? `${shortSha(upstream.sha)} ${upstream.subject || ''}` : 'henüz yok'}`);
@@ -1068,15 +1060,6 @@ function buildSummary(state) {
   lines.push(`- Ayrıntı: ${sync.detail || 'yok'}`);
   lines.push(`- Doğrulandı: ${sync.verified ? `evet (${localTime(sync.verifiedAt)})` : 'hayır'}`);
   lines.push('- Kural: yalnız doğru depo + fast-forward; başka dal/checkout değiştirilmez.');
-  lines.push('');
-  lines.push('## Atmos Files sürümü');
-  lines.push(`- ${CONFIG.releaseIndexUrl.includes('/emoculan/') ? 'atmos-files' : 'desktop-latest'}/index.json: ${release.version || 'henüz okunamadı'}`);
-  lines.push(`- Baseline sürüm: ${release.baselineVersion || 'yok'}`);
-  lines.push(`- Son tetiklenen sürüm: ${release.triggeredVersion || 'yok'}`);
-  lines.push(`- Tetikleyici durumu: ${release.triggerState || 'yok'}${release.lastTriggeredAt ? ` (${localTime(release.lastTriggeredAt)})` : ''}`);
-  if (release.lastTriggerError) lines.push(`- Son tetikleme hatası: ${release.lastTriggerError}`);
-  lines.push(`- Güncelleme servisi: ${CONFIG.updateService} (yalnız baseline sonrası yeni sürümde başlatılır)`);
-  if (state.workflow) lines.push(`- Atmos Files workflow: ${state.workflow}`);
   lines.push('');
   lines.push('## Yerel atmos-files çatışma kontrolü');
   const preference = CONFIG.devBranches.map(branch => `origin/${branch}`).join(' → ');
@@ -1119,6 +1102,30 @@ function buildSummary(state) {
     }
   }
   lines.push('');
+}
+
+function buildSummary(state) {
+  const lines = [];
+  const release = state.release || {};
+  const lastRun = state.lastRun || {};
+  const events = forkChannel
+    ? state.recentEvents.filter(e => e.type === 'release' || e.type === 'update-service')
+    : state.recentEvents;
+  lines.push('# Atmos Upstream Watch — kalıcı özet');
+  lines.push('');
+  lines.push(`Son çalışma: ${localTime(lastRun.at)} (${lastRun.at || 'yok'})`);
+  lines.push(`Durum: ${lastRun.errors && lastRun.errors.length ? `HATA (${lastRun.errors.length})` : 'Tamam'}`);
+  lines.push('');
+  lines.push('## Atmos Files sürümü');
+  lines.push(`- ${CONFIG.releaseIndexUrl.includes('/emoculan/') ? 'atmos-files' : 'desktop-latest'}/index.json: ${release.version || 'henüz okunamadı'}`);
+  lines.push(`- Baseline sürüm: ${release.baselineVersion || 'yok'}`);
+  lines.push(`- Son tetiklenen sürüm: ${release.triggeredVersion || 'yok'}`);
+  lines.push(`- Tetikleyici durumu: ${release.triggerState || 'yok'}${release.lastTriggeredAt ? ` (${localTime(release.lastTriggeredAt)})` : ''}`);
+  if (release.lastTriggerError) lines.push(`- Son tetikleme hatası: ${release.lastTriggerError}`);
+  lines.push(`- Güncelleme servisi: ${CONFIG.updateService} (yalnız baseline sonrası yeni sürümde başlatılır)`);
+  if (state.workflow) lines.push(`- Atmos Files workflow: ${state.workflow}`);
+  lines.push('');
+  if (!forkChannel) appendSourceSummary(lines, state);
   lines.push('## Son olaylar');
   if (!events.length) {
     lines.push('- Henüz olay yok.');
@@ -1140,7 +1147,7 @@ function buildSummary(state) {
   lines.push(`- Özet: ${displayPath(PATHS.summary)}`);
   lines.push(`- Log: ${displayPath(PATHS.log)}`);
   lines.push(`- Durum: ${displayPath(PATHS.state)}`);
-  lines.push(`- Bare önbellek: ${displayPath(PATHS.cache)}`);
+  if (!forkChannel) lines.push(`- Bare önbellek: ${displayPath(PATHS.cache)}`);
   lines.push('');
   return `${lines.join('\n')}`;
 }
@@ -1182,7 +1189,7 @@ function notifyFatal(message) {
     mkdirp(CONFIG.dataDir);
     atomicWrite(PATHS.fatal, JSON.stringify({ key: text, at: new Date(nowMs).toISOString() }, null, 2) + '\n');
   } catch { /* best effort */ }
-  notifyUser('Atmos Upstream Watch hatası', text, 'critical');
+  notifyUser('Atmos Upstream Watch hatası', text);
 }
 
 function processAlive(pid) {
@@ -1278,6 +1285,40 @@ function releaseLock() {
   } catch { /* best effort */ }
 }
 
+function checkSources(state, errors, events) {
+  ensureCache();
+  const identity = checkRepoIdentity();
+  if (identity.issues.length) {
+    errors.push({ source: 'repo', message: identity.issues.join('; ') });
+  }
+
+  const upstreamBaseline = state.upstream || null;
+  const nextUpstream = checkUpstream(identity, upstreamBaseline, errors, events);
+  const upstreamFresh = Boolean(nextUpstream);
+  const upstreamSha = upstreamFresh ? nextUpstream.sha : null;
+
+  const syncBaseline = !state.sync;
+  const nextSync = upstreamFresh
+    ? syncOrigin(identity, upstreamSha, state.sync || null, syncBaseline, errors, events)
+    : (state.sync || null);
+  const nextConflict = upstreamFresh
+    ? checkConflict(identity, upstreamSha, state.conflict || null, errors, events)
+    : (state.conflict || null);
+  const prResult = checkPrs({
+    prs: state.prs || {},
+    prsInitialized: state.prsInitialized || false,
+    prsCheckedAt: state.prsCheckedAt || null,
+  }, errors, events);
+  return {
+    upstream: nextUpstream || state.upstream || null,
+    sync: nextSync,
+    conflict: nextConflict,
+    prs: prResult.prs,
+    prsInitialized: prResult.prsInitialized,
+    prsCheckedAt: prResult.prsCheckedAt,
+  };
+}
+
 function runOnce() {
   mkdirp(CONFIG.dataDir);
   if (!acquireLock()) {
@@ -1287,40 +1328,17 @@ function runOnce() {
   const startedMs = Date.now();
   try {
     const state = loadState();
-    ensureCache();
-
     const errors = [];
     const events = [];
-    const identity = checkRepoIdentity();
-    if (identity.issues.length) {
-      errors.push({ source: 'repo', message: identity.issues.join('; ') });
-    }
-
-    const upstreamBaseline = state.upstream || null;
-    const nextUpstream = checkUpstream(identity, upstreamBaseline, errors, events);
-    const upstreamFresh = Boolean(nextUpstream);
-    const upstreamSha = upstreamFresh ? nextUpstream.sha : null;
-
-    const syncBaseline = !state.sync;
-    const nextSync = upstreamFresh
-      ? syncOrigin(identity, upstreamSha, state.sync || null, syncBaseline, errors, events)
-      : (state.sync || null);
-    const nextConflict = upstreamFresh
-      ? checkConflict(identity, upstreamSha, state.conflict || null, errors, events)
-      : (state.conflict || null);
+    const sources = forkChannel ? {} : checkSources(state, errors, events);
     const nextRelease = checkRelease(state.release || null, errors, events);
     const workflow = forkChannel ? checkWorkflow(errors) : null;
-    const prResult = checkPrs({
-      prs: state.prs || {},
-      prsInitialized: state.prsInitialized || false,
-      prsCheckedAt: state.prsCheckedAt || null,
-    }, errors, events);
 
     const nowMs = Date.now();
     const now = new Date(nowMs).toISOString();
     const recentEvents = [...(state.recentEvents || [])];
     for (const event of events) recentEvents.push({ at: now, type: event.type, text: clean(event.text, 500) });
-    const errorResult = updateErrorState(state.errorState, errors, nowMs);
+    const errorResult = forkChannel ? null : updateErrorState(state.errorState, errors, nowMs);
 
     const nextState = {
       version: 1,
@@ -1329,15 +1347,10 @@ function runOnce() {
         durationMs: nowMs - startedMs,
         errors,
       },
-      upstream: nextUpstream || state.upstream || null,
-      sync: nextSync || state.sync || null,
-      conflict: nextConflict || state.conflict || null,
-      release: nextRelease || state.release || null,
+      ...sources,
+      release: nextRelease,
       workflow,
-      prs: prResult.prs,
-      prsInitialized: prResult.prsInitialized,
-      prsCheckedAt: prResult.prsCheckedAt,
-      errorState: errorResult.state,
+      errorState: errorResult?.state,
       recentEvents: recentEvents.slice(-MAX_EVENTS),
     };
 
@@ -1345,18 +1358,13 @@ function runOnce() {
     atomicWrite(PATHS.summary, summary, 0o644);
     atomicWrite(PATHS.state, JSON.stringify(nextState, null, 2) + '\n', 0o600);
 
-    // Only the updater can confirm a signed package was installed.
-    const alerts = events.filter(event => event.type === 'conflict' || event.type === 'sync-blocked');
-    if (alerts.length) {
-      const lines = alerts.map(event => `• ${event.text}`);
-      const urgency = alerts.some(event => event.type === 'conflict') ? 'critical' : 'normal';
-      notifyUser('Atmos izleyici', lines.join('\n'), urgency);
-    }
-    if (errors.length) {
-      for (const error of errors) appendLog('ERROR', `${error.source}: ${error.message}`);
+    for (const error of errors) appendLog('ERROR', `${error.source}: ${error.message}`);
+    if (!forkChannel) {
+      const alerts = events.filter(event => event.type === 'conflict' || event.type === 'sync-blocked');
+      if (alerts.length) notifyUser('Atmos izleyici', alerts.map(event => `• ${event.text}`).join('\n'));
       if (errorResult.notify) {
-        notifyUser('Atmos izleyici hatası', errorResult.message, 'critical');
-      } else {
+        notifyUser('Atmos izleyici hatası', errorResult.message);
+      } else if (errors.length) {
         appendLog('WARN', `hata bildirimi tekrarı bastırıldı (${errorResult.state.count}. tekrar)`);
       }
     }
@@ -1365,7 +1373,7 @@ function runOnce() {
   } catch (error) {
     const message = clean(error && error.message ? error.message : String(error), 500);
     appendLog('ERROR', `ölümcül: ${message}`);
-    notifyFatal(message);
+    if (!forkChannel) notifyFatal(message);
     return 1;
   } finally {
     releaseLock();
@@ -1383,10 +1391,12 @@ Kullanım:
 Veri dizini: ${CONFIG.dataDir}
   summary.md   kalıcı okunabilir özet
   watch.log    zaman damgalı log
-  state.json   son görülen commit/sürüm/PR/yorum kimlikleri
-  repo.git     bare önbellek (checkout yok)
+  state.json   son sürüm ve kontrol sonuçları
 
-Geliştirme dalı tercihi: ${CONFIG.devBranches.map(branch => `origin/${branch}`).join(' → ')}
+Fork kanalında yalnız imzalı sürüm ve yayın iş akışı kontrol edilir.
+Masaüstü bildirimini yeni sürümü etkinleştiren güncelleyici gönderir.
+
+Yalnız upstream kanalında geliştirme dalı tercihi: ${CONFIG.devBranches.map(branch => `origin/${branch}`).join(' → ')}
   (origin/atmos-files yoksa origin/feat/atmos-files'a düşer).
 
 Ortam değişkenleri: ATMOS_WATCH_DATA_DIR, ATMOS_WATCH_NOTIFY=0,

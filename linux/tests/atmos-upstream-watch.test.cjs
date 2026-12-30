@@ -248,6 +248,42 @@ function signedChannel(data, fixtures, fork) {
   };
 }
 
+test('fork mode ignores commits, PRs and old conflicts without touching the mirror', t => {
+  const world = makeWorld();
+  t.after(() => fs.rmSync(world.dir, { recursive: true, force: true }));
+  const publish = signedChannel(path.join(world.data, 'atmos-files'), world.fixtures, true);
+  publish('2.0.26');
+  writeJson(path.join(world.fixtures, 'runs.json'), { workflow_runs: [
+    { event: 'schedule', id: 1, status: 'completed', conclusion: 'success', created_at: new Date().toISOString() },
+  ] });
+  writeJson(path.join(world.fixtures, 'issues.json'), [[]]);
+  fs.mkdirSync(world.dataDir);
+  writeJson(path.join(world.dataDir, 'state.json'), {
+    release: { version: '2.0.26+files.1', triggeredVersion: '2.0.26+files.1' },
+    conflict: { clean: true, conflicts: [] },
+    recentEvents: [{ type: 'conflict', text: 'old conflict' }],
+  });
+  fs.unlinkSync(path.join(world.fixtures, 'prs.json'));
+  assert.equal(runWatch(world).status, 0);
+  addUpstreamCommit(world, 'shared.txt', 'dev-change\n', 'Resolve conflict');
+  assert.equal(runWatch(world).status, 0);
+  assert.deepEqual(notifications(world), []);
+  assert.deepEqual(systemctlCalls(world), []);
+  assert.equal(remoteSha(world.origin, 'desktop'), world.baseSha);
+  assert.equal(fs.existsSync(path.join(world.dataDir, 'repo.git')), false);
+  assert.deepEqual(state(world).lastRun.errors, []);
+  assert.doesNotMatch(summary(world), /old conflict|Upstream desktop|ÇATIŞMA|PR'lar/);
+  publish('2.0.27');
+  assert.equal(runWatch(world, { FAKE_SYSTEMCTL_FAIL: '1' }).status, 0);
+  assert.equal(state(world).release.triggerState, 'trigger-error');
+  assert.equal(runWatch(world).status, 0);
+  assert.equal(state(world).release.triggerState, 'triggered');
+  assert.deepEqual(notifications(world), []);
+  fs.writeFileSync(path.join(world.dataDir, 'state.json'), '{');
+  assert.equal(runWatch(world).status, 1);
+  assert.deepEqual(notifications(world), []);
+});
+
 test('untrusted fork versions cannot poison the baseline or trigger a service', t => {
   const world = makeWorld();
   t.after(() => fs.rmSync(world.dir, { recursive: true, force: true }));
@@ -262,19 +298,20 @@ test('untrusted fork versions cannot poison the baseline or trigger a service', 
   assert.equal(runWatch(world).status, 0);
   assert.deepEqual(systemctlCalls(world), []);
   assert.equal(state(world).release.version, '2.0.26+files.1');
-  assert.equal(notifications(world).length, 1);
+  assert.match(summary(world), /Sürüm doğrulanamadı/);
+  assert.deepEqual(notifications(world), []);
   publish('2.0.27');
   assert.equal(runWatch(world).status, 0);
   assert.equal(runWatch(world).status, 0);
   assert.equal(systemctlCalls(world).length, 1);
-  assert.equal(notifications(world).length, 1);
+  assert.deepEqual(notifications(world), []);
   publish('2.0.28');
   fs.writeFileSync(path.join(world.data, 'atmos-files/VERSION'), '2.0.28+files.1\n');
   assert.equal(runWatch(world).status, 0);
   assert.equal(systemctlCalls(world).length, 1, 'independent timer already installed the release');
 });
 
-test('stale schedules, failed runs and bot stops alert independently of release changes', t => {
+test('stale schedules, failed runs and bot stops remain in fork diagnostics only', t => {
   const world = makeWorld();
   t.after(() => fs.rmSync(world.dir, { recursive: true, force: true }));
   signedChannel(path.join(world.data, 'atmos-files'), world.fixtures, true)('2.0.26');
@@ -286,24 +323,22 @@ test('stale schedules, failed runs and bot stops alert independently of release 
     writeJson(path.join(world.fixtures, 'issues.json'), [issues]);
     const result = runWatch(world);
     assert.equal(result.status, 0, result.stderr);
-    return notifications(world).map(n => n.join('\n'));
+    assert.deepEqual(notifications(world), []);
+    return state(world).lastRun.errors.map(e => e.message).join('\n');
   };
   const old = [{ ...run, id: 18, event: 'workflow_dispatch' }, { ...run, created_at: stale }];
-  assert.match(check(old)[0], /zamanlanmış/i);
-  assert.equal(check(old).length, 1);
-  assert.equal(check([run]).length, 1);
-  assert.deepEqual(state(world).lastRun.errors, []);
-  assert.match(check([{ ...run, conclusion: 'failure' }])[1], /actions\/runs\/17/);
+  assert.match(check(old), /zamanlanmış/i);
+  assert.match(check(old), /zamanlanmış/i);
+  assert.equal(check([run]), '');
+  assert.match(check([{ ...run, conclusion: 'failure' }]), /actions\/runs\/17/);
   const issue = { number: 23, state: 'open', user: { login: 'github-actions[bot]' }, body: '<!-- atmos-files-pipeline-stop -->' };
-  assert.match(check([run], [issue])[2], /issues\/23/);
+  assert.match(check([run], [issue]), /issues\/23/);
   assert.match(summary(world), /issues\/23/);
-  assert.equal(check([run], [{ ...issue, user: { login: 'other' } }]).length, 3);
-  assert.deepEqual(state(world).lastRun.errors, []);
-  assert.equal(check([]).length, 4);
+  assert.equal(check([run], [{ ...issue, user: { login: 'other' } }]), '');
+  assert.match(check([]), /zamanlanmış/i);
   assert.match(check([{ ...run, event: 'workflow_dispatch' }, { ...run, status: 'queued', conclusion: null },
-    { ...run, created_at: stale }])[4], /tamamlan/i);
-  assert.equal(check([run]).length, 5);
-  assert.deepEqual(state(world).lastRun.errors, []);
+    { ...run, created_at: stale }]), /tamamlan/i);
+  assert.equal(check([run]), '');
   assert.deepEqual(systemctlCalls(world), []);
 });
 
@@ -321,17 +356,17 @@ test('closing a stop acknowledges only its failed attempt, even after a watcher 
     writeJson(path.join(world.fixtures, 'runs.json'), { workflow_runs: [run] });
     writeJson(path.join(world.fixtures, 'issues.json'), [[stop]]);
     assert.equal(runWatch(world).status, 0);
-    return notifications(world).length;
+    assert.deepEqual(notifications(world), []);
+    return state(world).lastRun.errors.map(e => e.message).join('\n');
   };
   const closed = { ...issue, state: 'closed', closed_at: time(-30000) };
-  assert.equal(check(failed, issue), 1);
-  assert.equal(check(failed, closed), 1);
-  assert.deepEqual(state(world).lastRun.errors, []);
-  assert.equal(check({ ...failed, id: 1 }, closed), 2);
-  assert.equal(check({ ...failed, updated_at: time(-1000) }, closed), 3);
-  assert.equal(check({ ...failed, id: 18 }, closed), 4);
+  assert.match(check(failed, issue), /issues\/23/);
+  assert.equal(check(failed, closed), '');
+  assert.match(check({ ...failed, id: 1 }, closed), /runs\/1$/);
+  assert.match(check({ ...failed, updated_at: time(-1000) }, closed), /runs\/17$/);
+  assert.match(check({ ...failed, id: 18 }, closed), /runs\/18$/);
   const stale = time(-3 * 3600000);
-  assert.equal(check({ ...failed, created_at: stale, updated_at: stale }, closed), 5);
+  assert.match(check({ ...failed, created_at: stale, updated_at: stale }, closed), /gecikti/);
   assert.match(summary(world), /Zamanlanmış çalışma gecikti/);
 });
 
@@ -478,6 +513,7 @@ test('a Files commit syncs silently without a package; a changed conflict still 
     assert.strictEqual(notes.length, 1);
     assert.ok(notes[0].includes('string:desktop-entry:atmos-files'));
     assert.match(notes[0].join('\n'), /Çatışma kalktı/);
+    assert.match(notes[0].join(' '), /-u normal -t 5000\b/);
     assert.doesNotMatch(notes[0].join('\n'), /commit|senkron edildi/);
   } finally {
     fs.rmSync(world.dir, { recursive: true, force: true });

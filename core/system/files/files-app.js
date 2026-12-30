@@ -40,7 +40,7 @@ import { openMenuAt, openMenu, closeOpenMenu } from '../../js/core/context-menu.
 import { createSong } from './song.js';
 import { convertKind } from './convert.js';
 import { tabDrag } from '../../js/sdk/tab-drag.js';
-import { placesDrag } from './places-drag.js';
+import { guardPlaceDrag } from './places-drag.js';
 
 const TYPE_AHEAD_MS = 900;
 const MAX_OPEN_AT_ONCE = 20;
@@ -198,38 +198,44 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
   // An added place's icon: Documents, Pictures… their own when it's that folder, else a folder's.
   const placeIdOf = where => (places?.folders || []).find(folder => M.samePath(folder.path, where))?.id || 'folder';
 
-  let placesDrawOwed = false;
-  const draggingPlaces = placesDrag(sidebar, {
-    async onDrop(where, target, side) {
-      try { await api.moveBookmarkRelative(where, target, side); } catch (error) { notice(localizedError(error.code, M.errorText(error.code))); }
-      await loadPlaces();
-    },
-    onRelease() {
-      // Let the click (if any) through to the button before redrawing a list refreshed during the press.
-      if (placesDrawOwed) setTimeout(() => { if (placesDrawOwed) drawSidebar(); }, 0);
-    },
+  // Home and Downloads always, then the folders you added (GTK's bookmarks file: renamed and removed from
+  // their menu), then the Trash, until you move them. Documents, Pictures and the rest only if added.
+  function placeRows() {
+    const rows = [
+      { id: 'home', label: 'Home', location: { kind: 'folder', path: places.home } },
+      ...places.folders.filter(folder => folder.id === 'downloads').map(folder => ({ id: folder.id, label: folder.label, location: { kind: 'folder', path: folder.path } })),
+      ...places.bookmarks.map(mark => ({ id: placeIdOf(mark.path), label: mark.label, bookmark: mark, location: { kind: 'folder', path: mark.path } })),
+      { id: 'trash', label: 'Trash', location: { kind: 'trash' } },
+    ];
+    return M.inOrder(rows.map(row => ({ ...row, key: row.bookmark ? M.keyOf(row.bookmark.path) : row.id })), prefs.places || []);
+  }
+  function movePlace(key, to) {
+    const keys = placeRows().map(row => row.key), from = keys.indexOf(key);
+    if (from >= 0 && to !== from) {
+      prefs.places = keys.toSpliced(from, 1).toSpliced(to, 0, key);
+      api.setPrefs({ places: prefs.places }).catch(() => {});
+    }
+    drawSidebar(key);
+  }
+  const placeDrag = tabDrag(sidebar, {
+    items: '.files-place[data-place]', key: el => el.dataset.place, axis: 'y',
+    onDrop(el, from, to) { movePlace(el.dataset.place, to); },
   });
 
-  function drawSidebar() {
-    if (!places) return;
-    if (draggingPlaces.pressed) { placesDrawOwed = true; return; }
-    placesDrawOwed = false;
-    // Home and Downloads always, then the folders you added (GTK's bookmarks file, in its order: renamed,
-    // moved, removed from their menu), then the Trash. Documents, Pictures and the rest only if added.
-    const rows = [
-      { id: 'home', label: t('Home'), location: { kind: 'folder', path: places.home } },
-      ...places.folders.filter(folder => folder.id === 'downloads').map(folder => ({ id: folder.id, label: t(folder.label), location: { kind: 'folder', path: folder.path } })),
-      ...places.bookmarks.map((mark, index, all) => ({ id: placeIdOf(mark.path), label: mark.label, bookmark: mark, first: index === 0, last: index === all.length - 1, location: { kind: 'folder', path: mark.path } })),
-      { id: 'trash', label: t('Trash'), location: { kind: 'trash' } },
-    ];
+  /** `held`: the place that keeps the keyboard, or no key would reach Files once its row is drawn again. */
+  function drawSidebar(held = document.activeElement?.dataset.place) {
+    if (!places || placeDrag.dragging) return; // one held: drawn again once it's let go
+    const rows = placeRows();
     const group = document.createElement('div');
     group.className = 'files-place-group';
     group.append(Object.assign(document.createElement('div'), { className: 'files-place-heading', textContent: t('Places') }));
     for (const row of rows) {
+      if (!row.bookmark) row.label = t(row.label);
       const button = document.createElement('button');
       button.type = 'button';
-      button.className = row.bookmark ? 'files-place files-place-bookmark' : 'files-place';
+      button.className = 'files-place';
       button.innerHTML = `${row.icon || placeIcon(row.id)}<span></span>`;
+      button.dataset.place = row.key;
       button.querySelector('span').textContent = row.label;
       button.title = pathless(row.location) ? locationLabel(row.location) : M.displayOf(row.location.path);
       button._place = row;
@@ -242,6 +248,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     }
     sidebar.replaceChildren(group);
     sidebar.append(drawDrives());
+    if (held) [...group.children].find(el => el.dataset.place === held)?.focus({ preventScroll: true });
     markPlace();
   }
   /**
@@ -393,6 +400,8 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     }
   }
 
+  guardPlaceDrag(sidebar, placeDrag);
+
   // A drive came, went or was ejected, or something was mounted or unmounted anywhere (files-removable.cjs):
   // the sidebar again. And each time the window comes to the front (what changed while it was behind).
   api.onPlacesChanged?.(() => { void loadPlaces(); });
@@ -408,6 +417,8 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     let next;
     try { next = await api.places(); } catch { next = places || { home: '/', folders: [], drives: [], bookmarks: [] }; }
     if (request !== placesRequest) return;
+    // Drop indices refer to the displayed rows, not to a replacement list.
+    if (placeDrag.pressed) placeDrag.cancel();
     places = next;
     drawSidebar();
   }
@@ -2437,18 +2448,23 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     if (place.location.kind === 'trash' && !pickRequest) rows.push(separator, row('Empty Trash\u2026', UI.trash, () => emptyTrash(), { tone: 'danger' }));
     if (place.id === 'drive') rows.push(separator, ...(place.removable ? [row('Eject', UI.eject, () => ejectDrive(place))] : []), row('Unmount', UI.eject, () => unmountDrive(place)));
     if (place.bookmark) {
-      const move = step => async () => { try { await api.moveBookmark(place.bookmark.path, step); await loadPlaces(); } catch (error) { notice(errorText(error.code)); } };
       rows.push(separator,
         row('Rename\u2026', UI.rename, async () => {
           const answer = await dialog({ title: 'Rename place', input: { value: place.label, label: 'Name' }, buttons: [{ id: 'cancel', label: 'Cancel' }, { id: 'ok', label: 'Rename', primary: true }] });
           if (answer?.id !== 'ok') return;
           try { await api.renameBookmark(place.bookmark.path, answer.value.trim()); await loadPlaces(); } catch (error) { notice(errorText(error.code)); }
         }),
-        ...(place.first ? [] : [row('Move up', UI.up, move(-1))]),
-        ...(place.last ? [] : [row('Move down', UI.down, move(1))]),
         row('Remove from Places', UI.close, async () => {
           try { await api.unbookmark(place.bookmark.path); await loadPlaces(); } catch (error) { notice(errorText(error.code)); }
         }));
+    }
+    if (place.key) {
+      const keys = placeRows().map(row => row.key), at = keys.indexOf(place.key);
+      if (at >= 0 && at === keys.lastIndexOf(place.key)) {
+        rows.push(separator);
+        if (at > 0) rows.push(row('Move up', UI.sortUp, () => movePlace(place.key, at - 1)));
+        if (at < keys.length - 1) rows.push(row('Move down', UI.sortDown, () => movePlace(place.key, at + 1)));
+      }
     }
     openMenuAt(event, rows, { className: 'files-menu' });
   }
