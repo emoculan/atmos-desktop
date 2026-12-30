@@ -1,106 +1,96 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { pathToFileURL } = require('node:url');
-const path = require('node:path');
 
 function events() {
   const listeners = new Map();
   return {
-    addEventListener(name, callback) {
+    addEventListener(name, fn, capture) {
       if (!listeners.has(name)) listeners.set(name, []);
-      listeners.get(name).push(callback);
+      listeners.get(name)[capture ? 'unshift' : 'push'](fn);
     },
-    send(name, values = {}) {
+    removeEventListener(name, fn) {
+      listeners.set(name, (listeners.get(name) || []).filter(listener => listener !== fn));
+    },
+    send(type, extra = {}) {
       const event = {
-        pointerId: 1, pointerType: 'mouse', button: 0, buttons: 1, clientX: 10, clientY: 45, detail: 1,
-        defaultPrevented: false, stopped: false,
+        type, pointerId: 1, pointerType: 'mouse', button: 0, clientX: 10, clientY: 45,
         preventDefault() { this.defaultPrevented = true; },
-        stopPropagation() { this.stopped = true; },
         stopImmediatePropagation() { this.stopped = true; },
-        ...values,
+        ...extra,
       };
-      for (const listener of listeners.get(name) || []) listener(event);
+      for (const fn of listeners.get(type) || []) {
+        fn(event);
+        if (event.stopped) break;
+      }
       return event;
     },
   };
 }
-function classes() {
-  const names = new Set();
-  return { add: name => names.add(name), remove: name => names.delete(name), contains: name => names.has(name) };
-}
-function row(top, bookmark = null) {
-  const button = {
-    _place: { bookmark }, classList: classes(),
-    closest: () => bookmark ? button : null,
-    getBoundingClientRect: () => ({ top, height: 30 }),
-  };
-  return button;
-}
-async function setup() {
-  const { placesDrag } = await import(pathToFileURL(path.join(__dirname, 'places-drag.js')).href);
-  const win = events(), fixed = row(0), a = row(30, { path: '/a' }), b = row(60, { path: '/b' }), c = row(90, { path: '/c' });
-  const rows = [fixed, a, b, c];
-  let captured = null;
+
+async function setup(t) {
+  const { tabDrag } = await import('../../js/sdk/tab-drag.js');
+  const { guardPlaceDrag } = await import('./places-drag.js');
+  const win = events();
+  global.window = win;
+  global.getComputedStyle = () => ({ rowGap: '0px' });
+  t.after(() => { delete global.window; delete global.getComputedStyle; });
+  const rows = ['home', 's:/a', 's:/b', 'trash'].map((place, i) => ({
+    dataset: { place }, classList: new Set(), style: {}, closest() { return this; },
+    getBoundingClientRect: () => ({ top: i * 30, bottom: i * 30 + 30, height: 30 }),
+  }));
   const sidebar = {
-    ...events(), classList: classes(), contains: el => rows.includes(el),
-    ownerDocument: { defaultView: win, elementFromPoint: (x, y) => x >= 0 && x < 100 ? rows[Math.floor(y / 30)] || null : null },
-    setPointerCapture: id => { captured = id; },
-    hasPointerCapture: id => captured === id,
-    releasePointerCapture: () => { captured = null; },
+    ...events(), classList: new Set(), contains: el => rows.includes(el),
+    querySelectorAll: () => rows,
+    ownerDocument: { defaultView: win, elementFromPoint: (x, y) => x >= 0 && x < 100 ? rows[Math.floor(y / 30)] : null },
   };
-  const drops = [];
-  const drag = placesDrag(sidebar, { onDrop: (...args) => drops.push(args), onRelease() {} });
-  const press = (target = a, button = 0) => {
-    win.send('pointerdown', { target, button });
-    sidebar.send('pointerdown', { target, button });
-  };
-  return { win, sidebar, fixed, a, b, c, drops, drag, press };
+  for (const el of [sidebar, ...rows]) el.classList.remove = el.classList.delete;
+  const moves = [];
+  const drag = tabDrag(sidebar, { items: '.files-place[data-place]', axis: 'y', glide: false,
+    onDrop(el, from, to) { if (from !== to) moves.push([el.dataset.place, to]); },
+  });
+  guardPlaceDrag(sidebar, drag);
+  const press = (i, extra) => sidebar.send('pointerdown', { target: rows[i], clientY: 15 + i * 30, ...extra });
+  return { win, sidebar, rows, drag, moves, press };
 }
 
-test('bookmark drag uses the hovered half, releases once, and swallows its click', async () => {
-  const { win, sidebar, a, c, drops, drag, press } = await setup();
-  press();
-  win.send('pointermove', { clientY: 95 });
-  assert.ok(a.classList.contains('files-place-dragging'));
-  assert.ok(c.classList.contains('files-place-before'));
-  win.send('pointermove', { clientY: 115 });
-  assert.ok(!c.classList.contains('files-place-before'));
-  assert.ok(c.classList.contains('files-place-after'));
-  win.send('pointerup', { clientY: 115, buttons: 0 });
-  assert.deepEqual(drops, [['/a', '/c', 'after']]);
-  assert.ok(!drag.pressed && !sidebar.hasPointerCapture(1));
-  assert.ok(!a.classList.contains('files-place-dragging') && !c.classList.contains('files-place-after'));
-  assert.ok(win.send('click').stopped);
-  press();
-  win.send('pointermove', { clientY: 48 });
-  win.send('pointerup', { buttons: 0 });
-  assert.ok(!win.send('click').stopped);
-  assert.equal(drops.length, 1);
+test('Places move vertically including Home and Trash; a drop never opens a folder', async t => {
+  const { sidebar, rows, moves, press } = await setup(t);
+  press(3);
+  sidebar.send('pointermove', { clientY: 15 });
+  assert.equal(rows[3].style.transform, 'translateY(-90px)');
+  sidebar.send('pointerup', { clientY: 15 });
+  assert.ok(sidebar.send('click').stopped);
+  press(0);
+  sidebar.send('pointermove', { clientY: 75 });
+  sidebar.send('pointerup', { clientY: 75 });
+  assert.deepEqual(moves, [['trash', 0], ['home', 2]]);
+  press(1);
+  sidebar.send('pointermove', { clientY: 48 });
+  sidebar.send('pointerup');
+  assert.ok(!sidebar.send('click').stopped);
 });
 
-test('Escape, cancellation, fixed rows and releases outside Places never reorder bookmarks', async () => {
-  const { win, fixed, a, c, drops, drag, press } = await setup();
-  for (const target of [fixed, a]) {
-    for (const button of [1, 2]) { press(target, button); assert.ok(!drag.pressed); }
-  }
-  press(fixed);
-  assert.ok(!drag.pressed);
+test('Places: Escape, blur, lost capture and dropping outside cancel without reordering', async t => {
+  const { win, sidebar, rows, moves, drag, press } = await setup(t);
   for (const cancel of [
-    () => win.send('keydown', { key: 'Escape' }),
-    () => win.send('pointercancel'),
-    () => win.send('blur'),
-    () => win.send('pointerup', { clientY: 10 }),
-    () => win.send('pointerup', { clientX: 150, clientY: 115 }),
+    () => win.send('keydown', { key: 'Escape' }), () => win.send('blur'),
+    () => sidebar.send('pointercancel'), () => sidebar.send('lostpointercapture'),
+    () => sidebar.send('pointerup', { clientX: 150, clientY: 100 }),
   ]) {
-    press();
-    win.send('pointermove', { clientY: 95 });
-    assert.ok(c.classList.contains('files-place-before'));
+    press(1);
+    sidebar.send('pointermove', { clientY: 100 });
+    assert.ok(drag.dragging);
     cancel();
     assert.ok(!drag.pressed);
-    assert.ok(!a.classList.contains('files-place-dragging') && !c.classList.contains('files-place-before'));
-    win.send('pointerup', { clientY: 115 });
-    assert.ok(win.send('click').stopped);
+    assert.equal(rows[1].style.transform, '');
+    sidebar.send('pointerup', { clientY: 100 });
+    assert.ok(sidebar.send('click').stopped);
   }
-  assert.deepEqual(drops, []);
+  press(1, { pointerType: 'touch' });
+  assert.ok(!drag.pressed);
+  rows[2].dataset.place = rows[1].dataset.place;
+  press(2);
+  assert.ok(!drag.pressed);
+  assert.deepEqual(moves, []);
 });

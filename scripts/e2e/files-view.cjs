@@ -735,8 +735,8 @@ function plantHome(home) {
     await menuPick('Videos', 'Remove from Places');
     const removed = await waitFor(placeNames, list => !list.includes('Videos'), 40, 100);
     const file = fs.readFileSync(path.join(xdg.XDG_CONFIG_HOME, 'gtk-3.0', 'bookmarks'), 'utf8');
-    check('Places: Home and Downloads fixed, then yours, then the Trash; Move up and Remove from Places, written to GTK\'s bookmarks', startPlaces[0] === 'Home' && startPlaces.at(-1) === 'Trash' && !startPlaces.includes('Music')
-      && moved.indexOf('Pictures') < moved.indexOf('Documents') && !removed.includes('Videos') && file.indexOf('Pictures') < file.indexOf('Documents') && !file.includes('Videos'), { startPlaces, moved, removed, file });
+    check('Places: Move up keeps GTK order, Remove from Places edits GTK bookmarks', startPlaces[0] === 'Home' && startPlaces.at(-1) === 'Trash' && !startPlaces.includes('Music')
+      && moved.indexOf('Pictures') < moved.indexOf('Documents') && !removed.includes('Videos') && file.indexOf('Documents') >= 0 && file.indexOf('Pictures') > file.indexOf('Documents') && !file.includes('Videos'), { startPlaces, moved, removed, file });
 
     current = 'Closing with text not saved';
     await place('Documents').click();

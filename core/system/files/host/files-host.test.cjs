@@ -198,34 +198,38 @@ test('bookmarks: added, renamed and removed in GTK\'s file, its other lines kept
   assert.equal(fs.readFileSync(file, 'utf8'), 'sftp://server/ Server\n');
 });
 
-test('a relative bookmark move uses the latest GTK contents, one atomic rename, with no write for a stale target', async () => {
-  let writes = 0, renames = 0;
-  const files = { ...fs, promises: {
-    ...fs.promises,
-    writeFile: (...args) => { writes++; return fs.promises.writeFile(...args); },
-    rename: (...args) => { renames++; return fs.promises.rename(...args); },
-  } };
-  const { home, configHome, host } = setup({ files });
+test('a saved Places order leaves GTK lines, links and non-UTF-8 bookmark paths alone', async () => {
+  const { home, configHome, host } = setup();
+  const { createFilesPrefs } = require('./files-prefs.cjs');
+  const { inOrder, keyOf } = await import('../model.js');
   const file = path.join(configHome, 'gtk-3.0', 'bookmarks'), real = path.join(home, 'dotfiles-bookmarks');
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const odd = { bytes: Buffer.from(`${home}/odd\xff`, 'latin1').toString('base64') };
-  const a = `file://localhost${home}/Documents/ Docs  `, b = `file://${home}/Pictures Pics`;
-  const c = `file://${home}/odd%ff Strange`, remote = 'sftp://server/path Server';
-  fs.writeFileSync(real, [b, remote, c, a].join('\n'), 'latin1');
+  const original = [`file://localhost${home}/Documents/ Docs  `, 'sftp://server/path Server', `file://${home}/odd%ff Strange`].join('\n');
+  fs.writeFileSync(real, original);
   fs.symlinkSync(real, file);
-  await host.moveBookmarkRelative(odd, `${home}/Documents/`, 'after');
-  const moved = [b, remote, a, c].join('\n');
-  assert.equal(fs.readFileSync(real, 'latin1'), moved);
+  const prefs = path.join(configHome, 'atmos', 'files-prefs.json');
+  const odd = 'b:' + Buffer.from(`${home}/odd\xff`, 'latin1').toString('base64');
+  createFilesPrefs(prefs).set({ places: [odd, 'home', 'trash'] });
+  const rows = (await host.places()).bookmarks.map(mark => ({ key: keyOf(mark.path), label: mark.label }));
+  assert.deepEqual(inOrder(rows, createFilesPrefs(prefs).get().places).map(row => row.label), ['Strange', 'Docs']);
   assert.ok(fs.lstatSync(file).isSymbolicLink());
-  assert.deepEqual([writes, renames], [1, 1]);
-  assert.deepEqual((await host.places()).bookmarks.map(mark => mark.label), ['Pics', 'Docs', 'Strange']);
-  await host.moveBookmarkRelative(odd, `${home}/Documents/`, 'after');
-  await host.moveBookmarkRelative(odd, `${home}/gone`, 'before');
-  await host.moveBookmarkRelative(`${home}/gone`, `${home}/Pictures`, 'before');
-  await assert.rejects(host.moveBookmarkRelative(odd, 'relative', 'before'), { code: 'EINVAL' });
-  await assert.rejects(host.moveBookmarkRelative(odd, `${home}/Pictures`, 'middle'), { code: 'EINVAL' });
-  assert.equal(fs.readFileSync(real, 'latin1'), moved);
-  assert.deepEqual([writes, renames], [1, 1]);
+  assert.equal(fs.readFileSync(real, 'utf8'), original);
+});
+
+test('an unchanged GTK edit does not rewrite the file, and a rejected edit releases the queue', async () => {
+  let writes = 0;
+  const files = { ...fs, promises: { ...fs.promises,
+    rename: (...args) => { writes++; return fs.promises.rename(...args); },
+  } };
+  const { home, host } = setup({ files });
+  const folder = path.join(home, 'Documents');
+  await host.bookmark(folder, 'Docs');
+  await assert.rejects(host.renameBookmark('relative', 'Bad'), { code: 'EINVAL' });
+  await host.renameBookmark(folder, 'Docs');
+  await host.unbookmark(path.join(home, 'gone'));
+  assert.equal(writes, 1);
+  await host.renameBookmark(folder, 'Work');
+  assert.equal(writes, 2);
 });
 
 test('bookmark edits from two windows each use the result of the last edit', async () => {
@@ -235,11 +239,11 @@ test('bookmark edits from two windows each use the result of the last edit', asy
   const a = `${home}/Documents`, b = `${home}/Pictures`, c = `${home}/C`;
   fs.writeFileSync(file, [`file://${a}`, 'sftp://server/path', `file://${b}`, `file://${c}`, ''].join('\n'));
   await Promise.all([
-    host.moveBookmarkRelative(c, a, 'before'),
+    host.unbookmark(c),
     host.renameBookmark(b, 'Photos'),
-    host.moveBookmarkRelative(a, b, 'after'),
+    host.renameBookmark(a, 'Work'),
   ]);
-  assert.equal(fs.readFileSync(file, 'utf8'), [`file://${c}`, 'sftp://server/path', `file://${b} Photos`, `file://${a}`, ''].join('\n'));
+  assert.equal(fs.readFileSync(file, 'utf8'), [`file://${a} Work`, 'sftp://server/path', `file://${b} Photos`, ''].join('\n'));
 });
 
 test('bookmarks: one that can\'t be read is never written over; a link stays a link', async () => {

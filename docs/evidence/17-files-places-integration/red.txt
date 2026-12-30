@@ -1,0 +1,62 @@
+(node:857102) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file://./core/system/files/model.js is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to ./package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✖ Places in your order: one it doesn't have yet goes last, above the Trash if that's last (12.672888ms)
+(node:857103) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file://./core/system/files/model.js is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to ./package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+✖ a saved Places order leaves GTK lines, links and non-UTF-8 bookmark paths alone (9.011461ms)
+✔ bookmark edits from two windows each use the result of the last edit (3.124534ms)
+✖ Places in your order: kept, each once, only words (1.840783ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 1
+ℹ fail 3
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 84.039675
+
+✖ failing tests:
+
+test at core/system/files/files-model.test.cjs:538:1
+✖ Places in your order: one it doesn't have yet goes last, above the Trash if that's last (12.672888ms)
+  TypeError [Error]: M.inOrder is not a function
+      at keys (./core/system/files/files-model.test.cjs:541:27)
+      at TestContext.<anonymous> (./core/system/files/files-model.test.cjs:542:16)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3)
+
+test at core/system/files/host/files-host.test.cjs:201:1
+✖ a saved Places order leaves GTK lines, links and non-UTF-8 bookmark paths alone (9.011461ms)
+  TypeError [Error]: inOrder is not a function
+      at TestContext.<anonymous> (./core/system/files/host/files-host.test.cjs:214:20)
+      at async Test.run (node:internal/test_runner/test:1454:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3)
+
+test at core/system/files/host/files-prefs.test.cjs:81:1
+✖ Places in your order: kept, each once, only words (1.840783ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+
+  + undefined
+  - [
+  -   'trash',
+  -   's:/home/me/Work',
+  -   'home'
+  - ]
+
+      at TestContext.<anonymous> (./core/system/files/host/files-prefs.test.cjs:84:10)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.start (node:internal/test_runner/test:1307:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: [ 'trash', 's:/home/me/Work', 'home' ],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
