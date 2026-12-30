@@ -1,6 +1,6 @@
 # Atmos Files releases
 
-The public fork uses `atmos-files` as its integration and default branch. Keep `desktop` as a clean mirror. Feature PRs target `atmos-files`. A local watcher can still fast-forward the mirror. The GitHub workflow reads the upstream `desktop` branch directly, so integration continues while a workstation is offline.
+The public fork uses `atmos-files` as its integration and default branch. Keep `desktop` as a clean mirror. Feature PRs target `atmos-files`. Only upstream-channel watchers fast-forward the mirror. The fork watcher never fetches or pushes Git refs. The GitHub workflow reads the upstream `desktop` branch directly, so integration continues while a workstation is offline.
 
 ## Operation
 
@@ -23,7 +23,7 @@ For a repeated Arch release, recheck the signed checksums against the saved dige
 
 ## Recovery
 
-The [local watcher](ATMOS_UPSTREAM_WATCH.md) checks for paused automation, failed runs and missing scheduled runs independently of the release job. A paused plan also links the stop issue in the Actions summary. For a delay alert, check [the workflow history](https://github.com/emoculan/atmos-desktop/actions/workflows/atmos-files.yml) before dispatching a manual run. A manual run does not reset the schedule check.
+The [local watcher](ATMOS_UPSTREAM_WATCH.md) checks for paused automation, failed runs and missing scheduled runs independently of the release job. A paused plan also links the stop issue in the Actions summary. Fork diagnostics stay in `atmos-upstream-watch status` and the log, not desktop notifications. For a delay, check [the workflow history](https://github.com/emoculan/atmos-desktop/actions/workflows/atmos-files.yml) before dispatching a manual run. A manual run does not reset the schedule check.
 
 A failure opens one bot issue with the workflow link. While the issue is open both release and sync wait. Fix the underlying problem in a reviewed branch. In particular, inspect protected workflow changes manually. If an upload was interrupted, verify the target and any draft or tag before repairing it. Keep published tags intact. Close the issue after the repair, then dispatch the workflow or wait for its next run. A failure after successful integration leaves the tested branch in place. The updater uses the previous published version until a new release is ready.
 

@@ -1,0 +1,37 @@
+✔ the launcher, runner and D-Bus service are syntactically valid (73.434721ms)
+✔ install.sh renders the desktop entry, D-Bus service, systemd unit and patches into a temporary home (19.780056ms)
+✔ atmos-files --fg clears AppImage variables and hands paths to the installed version (23.710709ms)
+✔ verify-release.cjs accepts a trusted signature and rejects tampering or revoked keys (76.527099ms)
+✔ verify-candidate.cjs gates AppImage and BitLocker behavior (71.850417ms)
+✔ update verifies the signed index and SHA-256, gates candidate behavior, switches and keeps rollback (338.837703ms)
+✔ fork update failures are logged without a desktop notification (64.789905ms)
+✔ each verified fork release notifies once even with identical Files content (662.047944ms)
+✔ update skips when another update holds the lock (2026.954663ms)
+✔ update fails closed and notifies on signature, SHA-256 and candidate behavior failures (470.75038ms)
+✔ same-version --force uses unique directories and keeps running and previous versions (1239.663497ms)
+✔ activation failures roll back current, VERSION and temporary files (1027.775459ms)
+✔ rollback uses the same lock as update and restores on activation failure (2411.350324ms)
+✔ the real BitLocker patch applies to the 2.0.26 upstream tree and passes behavior checks (141.203556ms)
+✔ fork mode ignores commits, PRs and old conflicts without touching the mirror (622.356675ms)
+✔ untrusted fork versions cannot poison the baseline or trigger a service (683.341464ms)
+✔ stale schedules, failed runs and bot stops remain in fork diagnostics only (1179.933995ms)
+✔ closing a stop acknowledges only its failed attempt, even after a watcher restart (817.630609ms)
+✔ a rollback or nonstable index never starts the update service (1500.580836ms)
+✔ watcher, installer and templates are syntactically valid and hardened (30.569987ms)
+✔ install.sh renders and removes units in a temporary home without touching real systemd (62.036233ms)
+✔ a Files commit syncs silently without a package; a changed conflict still alerts (986.581506ms)
+✔ baseline syncs fast-forward, detects conflict, suppresses repeats and triggers update only after baseline (1362.871255ms)
+✔ open PR CI changes are detected without PR metadata changes and slurped check-run pages are flattened (872.009537ms)
+✔ watcher lock skips fresh incomplete and live old locks without breaking them and recovers stale locks (924.911928ms)
+✔ origin sync refuses non-fast-forward divergence and reports it once (934.505879ms)
+✔ wrong origin repository is never pushed and the repeated error is throttled (572.586404ms)
+✔ origin/atmos-files is preferred when it exists and feat/atmos-files is the fallback (1280.139706ms)
+✔ failed update-service start is retried on the next run and error notification is not repeated (1267.956856ms)
+ℹ tests 29
+ℹ suites 0
+ℹ pass 29
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 13145.778858

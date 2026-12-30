@@ -1,0 +1,230 @@
+✖ fork update failures are logged without a desktop notification (71.634608ms)
+✖ each verified fork release notifies once even with identical Files content (148.276917ms)
+✖ fork mode ignores commits, PRs and old conflicts without touching the mirror (635.223207ms)
+✖ untrusted fork versions cannot poison the baseline or trigger a service (681.448332ms)
+✖ stale schedules, failed runs and bot stops remain in fork diagnostics only (452.745886ms)
+✖ closing a stop acknowledges only its failed attempt, even after a watcher restart (435.305943ms)
+✖ a Files commit syncs silently without a package; a changed conflict still alerts (892.815104ms)
+ℹ tests 7
+ℹ suites 0
+ℹ pass 0
+ℹ fail 7
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 3136.543846
+
+✖ failing tests:
+
+test at linux/tests/atmos-files-standalone.test.cjs:549:1
+✖ fork update failures are logged without a desktop notification (71.634608ms)
+  AssertionError [ERR_ASSERTION]: true == false
+      at TestContext.<anonymous> (./linux/tests/atmos-files-standalone.test.cjs:557:10)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.start (node:internal/test_runner/test:1307:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: true,
+    expected: false,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at linux/tests/atmos-files-standalone.test.cjs:560:1
+✖ each verified fork release notifies once even with identical Files content (148.276917ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /-u normal -t 5000\b/. Input:
+
+  '-a Atmos Files -i atmos-files -h string:desktop-entry:atmos-files Atmos Files güncellendi (2.0.26+files.1) Yeni sürüm doğrulandı ve bir sonraki açılış için hazır.'
+
+      at TestContext.<anonymous> (./linux/tests/atmos-files-standalone.test.cjs:585:14)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '-a Atmos Files -i atmos-files -h string:desktop-entry:atmos-files Atmos Files güncellendi (2.0.26+files.1) Yeni sürüm doğrulandı ve bir sonraki açılış için hazır.',
+    expected: /-u normal -t 5000\b/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at linux/tests/atmos-upstream-watch.test.cjs:251:1
+✖ fork mode ignores commits, PRs and old conflicts without touching the mirror (635.223207ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be loosely deep-equal:
+
+  [
+    [
+      '-a',
+      'Atmos Upstream Watch',
+      '-u',
+      'critical',
+      '-i',
+      'dialog-information',
+      '-h',
+      'string:desktop-entry:atmos-files',
+      'Atmos izleyici',
+      '• Çatışma (feat/atmos-files ↔ upstream desktop): shared.txt'
+    ],
+    [
+      '-a',
+      'Atmos Upstream Watch',
+      '-u',
+      'critical',
+      '-i',
+      'dialog-information',
+      '-h',
+      'string:desktop-entry:atmos-files',
+      'Atmos izleyici hatası',
+      'prs: gh api repos/emoculan/atmos-desktop/pulls: fake gh: missing fixture...
+
+  should loosely deep-equal
+
+  []
+      at TestContext.<anonymous> (./linux/tests/atmos-upstream-watch.test.cjs:270:10)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.start (node:internal/test_runner/test:1307:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: [ [ '-a', 'Atmos Upstream Watch', '-u', 'critical', '-i', 'dialog-information', '-h', 'string:desktop-entry:atmos-files', 'Atmos izleyici', '• Çatışma (feat/atmos-files ↔ upstream desktop): shared.txt' ], [ '-a', 'Atmos Upstream Watch', '-u', 'critical', '-i', 'dialog-information', '-h', 'string:desktop-entry:atmos-files', 'Atmos izleyici hatası', 'prs: gh api repos/emoculan/atmos-desktop/pulls: fake gh: missing fixture prs.json' ], [ '-a', 'Atmos Upstream Watch', '-u', 'critical', '-i', 'dialog-information', '-h', 'string:desktop-entry:atmos-files', 'Atmos izleyici', '• Çatışma kalktı: feat/atmos-files ↔ upstream desktop temiz' ] ],
+    expected: [],
+    operator: 'deepEqual',
+    diff: 'simple'
+  }
+
+test at linux/tests/atmos-upstream-watch.test.cjs:287:1
+✖ untrusted fork versions cannot poison the baseline or trigger a service (681.448332ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be loosely deep-equal:
+
+  [
+    [
+      '-a',
+      'Atmos Upstream Watch',
+      '-u',
+      'critical',
+      '-i',
+      'dialog-information',
+      '-h',
+      'string:desktop-entry:atmos-files',
+      'Atmos izleyici hatası',
+      'release: Sürüm doğrulanamadı: verify-release: index.json has an unsupported format'
+    ]
+  ]
+
+  should loosely deep-equal
+
+  []
+      at TestContext.<anonymous> (./linux/tests/atmos-upstream-watch.test.cjs:302:10)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: [ [ '-a', 'Atmos Upstream Watch', '-u', 'critical', '-i', 'dialog-information', '-h', 'string:desktop-entry:atmos-files', 'Atmos izleyici hatası', 'release: Sürüm doğrulanamadı: verify-release: index.json has an unsupported format' ] ],
+    expected: [],
+    operator: 'deepEqual',
+    diff: 'simple'
+  }
+
+test at linux/tests/atmos-upstream-watch.test.cjs:314:1
+✖ stale schedules, failed runs and bot stops remain in fork diagnostics only (452.745886ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be loosely deep-equal:
+
+  [
+    [
+      '-a',
+      'Atmos Upstream Watch',
+      '-u',
+      'critical',
+      '-i',
+      'dialog-information',
+      '-h',
+      'string:desktop-entry:atmos-files',
+      'Atmos izleyici hatası',
+      'Atmos Files workflow: Zamanlanmış çalışma gecikti. Son kayıt: 2026-12-29T20:15:33.250Z. https://github.com/emoculan/atmos-desktop/actions/workflows/atmos-files.yml'
+    ]
+  ]
+
+  should loosely deep-equal
+
+  []
+      at check (./linux/tests/atmos-upstream-watch.test.cjs:326:12)
+      at TestContext.<anonymous> (./linux/tests/atmos-upstream-watch.test.cjs:330:16)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: [ [ '-a', 'Atmos Upstream Watch', '-u', 'critical', '-i', 'dialog-information', '-h', 'string:desktop-entry:atmos-files', 'Atmos izleyici hatası', 'Atmos Files workflow: Zamanlanmış çalışma gecikti. Son kayıt: 2026-12-29T20:15:33.250Z. https://github.com/emoculan/atmos-desktop/actions/workflows/atmos-files.yml' ] ],
+    expected: [],
+    operator: 'deepEqual',
+    diff: 'simple'
+  }
+
+test at linux/tests/atmos-upstream-watch.test.cjs:345:1
+✖ closing a stop acknowledges only its failed attempt, even after a watcher restart (435.305943ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be loosely deep-equal:
+
+  [
+    [
+      '-a',
+      'Atmos Upstream Watch',
+      '-u',
+      'critical',
+      '-i',
+      'dialog-information',
+      '-h',
+      'string:desktop-entry:atmos-files',
+      'Atmos izleyici hatası',
+      'Atmos Files workflow: Senkronizasyon ve yayın duraklatıldı: https://github.com/emoculan/atmos-desktop/issues/23'
+    ]
+  ]
+
+  should loosely deep-equal
+
+  []
+      at check (./linux/tests/atmos-upstream-watch.test.cjs:359:12)
+      at TestContext.<anonymous> (./linux/tests/atmos-upstream-watch.test.cjs:363:16)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: [ [ '-a', 'Atmos Upstream Watch', '-u', 'critical', '-i', 'dialog-information', '-h', 'string:desktop-entry:atmos-files', 'Atmos izleyici hatası', 'Atmos Files workflow: Senkronizasyon ve yayın duraklatıldı: https://github.com/emoculan/atmos-desktop/issues/23' ] ],
+    expected: [],
+    operator: 'deepEqual',
+    diff: 'simple'
+  }
+
+test at linux/tests/atmos-upstream-watch.test.cjs:498:1
+✖ a Files commit syncs silently without a package; a changed conflict still alerts (892.815104ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /-u normal -t 5000\b/. Input:
+
+  '-a Atmos Upstream Watch -u critical -i dialog-information -h string:desktop-entry:atmos-files Atmos izleyici • Çatışma kalktı: feat/atmos-files ↔ upstream desktop temiz'
+
+      at TestContext.<anonymous> (./linux/tests/atmos-upstream-watch.test.cjs:516:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '-a Atmos Upstream Watch -u critical -i dialog-information -h string:desktop-entry:atmos-files Atmos izleyici • Çatışma kalktı: feat/atmos-files ↔ upstream desktop temiz',
+    expected: /-u normal -t 5000\b/,
+    operator: 'match',
+    diff: 'simple'
+  }

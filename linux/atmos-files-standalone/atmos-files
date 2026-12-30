@@ -47,7 +47,7 @@ EOF
 notify_user() {
   local title="$1" body="$2"
   if command -v notify-send >/dev/null 2>&1; then
-    notify-send -a "Atmos Files" -i atmos-files -h string:desktop-entry:atmos-files "$title" "$body" >/dev/null 2>&1 || true
+    notify-send -a "Atmos Files" -u normal -t 5000 -i atmos-files -h string:desktop-entry:atmos-files "$title" "$body" >/dev/null 2>&1 || true
   fi
 }
 
@@ -85,7 +85,7 @@ on_update_exit() {
       UPDATE_FAILURE="${UPDATE_FAILURE:-beklenmeyen hata (kod $rc)}"
       log_update_err "Güncelleme başarısız: $UPDATE_FAILURE" || true
     fi
-    if [[ "${UPDATE_NOTIFY:-0}" -eq 1 ]]; then
+    if [[ "$FORK_CHANNEL" -eq 0 && "${UPDATE_NOTIFY:-0}" -eq 1 ]]; then
       notify_user "Atmos Files güncellenemedi" "${UPDATE_FAILURE:-Güncelleme başarısız}"
     fi
   fi

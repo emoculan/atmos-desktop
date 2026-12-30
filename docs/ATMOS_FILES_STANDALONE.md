@@ -76,14 +76,15 @@ atmos-files uninstall
   On the [fork channel](ATMOS_FILES_RELEASE.md), the updater checks the latest
   published package against `fork-keys.json`. Each new signed version qualifies
   even when the Files code is unchanged. Checking or reinstalling the current
-  version with `--force` produces no success notification. The upstream
-  watcher records commits and service starts silently.
+  version with `--force` produces no success notification. The fork watcher
+  skips Git and PR tracking. Only the updater sends the desktop notification,
+  at normal urgency with a five-second timeout.
 - `rollback` takes the same `update.lock` `flock` as `update` (failing without
   changing anything while an update holds it) and switches `current`/`VERSION`
   with the same atomic rename and restore-on-failure logic.
 - Any failure leaves the active version unchanged, cleans the staging
-  directory, writes the reason to `update.log`, and sends a desktop
-  notification when `--notify` was given (the systemd service passes it).
+  directory and writes the reason to `update.log`. Only upstream-channel
+  failures send a desktop notification when `--notify` was given.
 - `uninstall` removes the installed files and stops the update timer;
   preferences in `~/.config/atmos-files` are kept.
 

@@ -546,6 +546,17 @@ test('update verifies the signed index and SHA-256, gates candidate behavior, sw
   }
 });
 
+test('fork update failures are logged without a desktop notification', t => {
+  const h = setupUpdaterHome();
+  t.after(() => fs.rmSync(h.t.dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(h.dataDir, 'fork-channel'), '');
+  fs.writeFileSync(path.join(h.dataDir, 'fork-keys.json'), JSON.stringify(trustedKeysDoc(makeKey())));
+  const result = spawnSync(h.bin, ['update', '--notify'], { encoding: 'utf8', env: h.env, timeout: 60000 });
+  assert.notEqual(result.status, 0);
+  assert.match(fs.readFileSync(path.join(h.dataDir, 'update.log'), 'utf8'), /release index doğrulanamadı/);
+  assert.equal(fs.existsSync(h.notifyLog), false);
+});
+
 test('each verified fork release notifies once even with identical Files content', () => {
   const h = setupUpdaterHome();
   try {
@@ -571,6 +582,7 @@ test('each verified fork release notifies once even with identical Files content
       assert.strictEqual(notes().length, i + 1);
       assert.ok(notes()[i].includes(`Atmos Files güncellendi (${version}+files.1)`));
       assert.ok(notes()[i].includes('string:desktop-entry:atmos-files'));
+      assert.match(notes()[i], /-u normal -t 5000\b/);
       update();
       update('--force');
       assert.strictEqual(notes().length, i + 1, 'rechecking or reinstalling the same package stays quiet');

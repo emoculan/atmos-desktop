@@ -1,0 +1,15 @@
+✔ fork update failures are logged without a desktop notification (396.487806ms)
+✔ each verified fork release notifies once even with identical Files content (3052.713875ms)
+✔ fork mode ignores commits, PRs and old conflicts without touching the mirror (3093.462521ms)
+✔ untrusted fork versions cannot poison the baseline or trigger a service (2166.62ms)
+✔ stale schedules, failed runs and bot stops remain in fork diagnostics only (5759.723887ms)
+✔ closing a stop acknowledges only its failed attempt, even after a watcher restart (3490.480028ms)
+✔ a Files commit syncs silently without a package; a changed conflict still alerts (2251.962816ms)
+ℹ tests 7
+ℹ suites 0
+ℹ pass 7
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 16866.85776
