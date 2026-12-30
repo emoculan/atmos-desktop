@@ -2426,6 +2426,7 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     const on = !!indexState?.on, option = (label, key) => ({ label: t(label), checked: !!indexState[key], run: value => changeIndex({ [key]: value }) });
     return [
       { label: t('Show hidden files'), checked: prefs.hidden, run: value => setHidden(value) },
+      ...(chooserOn === null ? [] : [{ label: t('Use as system file chooser'), checked: chooserOn, run: changeChooser }]),
       ...(indexState && api.setIndex ? [option('Index my files', 'on')] : []),
       ...(on ? [option('Index hidden folders', 'hidden'), option('Index code projects', 'includeRepos')] : []),
     ];
@@ -2714,6 +2715,22 @@ export function createFilesApp(host, { api, windowed = false, pick = false, titl
     scheduleFolderSizes();
     drawSearchBar(); drawSidebar();
   };
+  let chooserOn = null, changingChooser = false;
+  async function changeChooser(value = null) {
+    if (changingChooser) return;
+    changingChooser = true;
+    try {
+      chooserOn = await api.systemChooser(value);
+      if (value !== null) notice('File chooser changes take effect at next login');
+    } catch {
+      if (value !== null) notice('Could not change the system file chooser');
+    } finally {
+      changingChooser = false;
+      preview.drawSwitches();
+    }
+  }
+  if (!pick && api.systemChooser) void changeChooser();
+
   // What it says last (its switch and options on the drive's page: driveSwitches).
   let indexState = null;
   function gotIndex(status) {

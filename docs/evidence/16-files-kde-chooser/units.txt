@@ -1,0 +1,5 @@
+systemd-analyze --user verify exit: 0
+
+systemd-analyze --user security --offline=yes --no-pager exit: 0
+-> Overall exposure level for atmos-files-picker.service: 8.0 EXPOSED :-(
+-> Overall exposure level for atmos-files-portal.service: 7.5 EXPOSED :-(

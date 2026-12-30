@@ -1,0 +1,12 @@
+[files] a open picker asked
+PASS filtered multi-file attachment
+[files] a open picker asked
+[files] a save picker asked
+[files] a open picker asked
+[files] a open picker asked
+PASS folder, save as, cancel, window close
+[files] a open picker asked
+PASS manager switch and concurrent picker close
+dbus-daemon: Activating service name='org.freedesktop.impl.portal.desktop.atmosfiles'
+dbus-daemon: Successfully activated service 'org.freedesktop.impl.portal.desktop.atmosfiles'
+PASS XDG desktop portal → cold Files → selected URIs

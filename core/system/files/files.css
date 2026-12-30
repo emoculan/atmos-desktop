@@ -251,7 +251,7 @@ html:not([data-panel]) .files-app { background:rgb(var(--workspace-rgb)); }
 /* Choosing (the file chooser: files-pick.cjs): a bar along the bottom, the name to save as, what's shown, Cancel and Open / Save. */
 .files-pickbar { flex:0 0 auto; display:flex; align-items:center; gap:10px; padding:10px 12px; border-top:1px solid rgba(var(--ink-rgb),.08); font-size:.74rem; }
 .files-pick-asker { flex:0 1 auto; min-width:0; max-width:32%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; color:rgba(var(--ink-rgb),.82); }
-.files-pick-name { display:flex; align-items:center; gap:8px; flex:1 1 260px; min-width:0; color:rgba(var(--ink-rgb),.6); }
+.files-pick-name:not([hidden]) { display:flex; align-items:center; gap:8px; flex:1 1 260px; min-width:0; color:rgba(var(--ink-rgb),.6); }
 .files-pick-name input { flex:1; min-width:0; padding:6px 9px; border-radius:7px; border:1px solid rgba(var(--ink-rgb),.16); background:rgba(var(--ink-rgb),.06); color:inherit; font:inherit; outline:none; }
 .files-pick-name input:focus { border-color:rgba(var(--ink-rgb),.34); }
 .files-pick-filter { max-width:200px; padding:5px 8px; border-radius:7px; border:1px solid rgba(var(--ink-rgb),.14); background:rgba(var(--ink-rgb),.06); color:inherit; font:inherit; }

@@ -1,0 +1,17 @@
+✔ only the Atmos page itself: not an extension's frame, not a web page, whatever it claims (0.526096ms)
+✔ handle() rejects and on() drops a window without the role; a refused sendSync still gets an answer (0.819488ms)
+✔ a channel must name the roles that may call it, from the known list (0.125404ms)
+✔ main.js, and all that moved out of it into core/system, registers every channel through the gate, and the ones that matter most among them (11.686569ms)
+✔ a developer stand-in is set only by the user: the page asks, main shows the folder picker and the warning, nothing else writes it (9.73932ms)
+✔ install is opt-in; enabling only replaces KDE FileChooser and disabling restores exact user bytes (294.909556ms)
+✔ inherits generic preferences without changing them; refuses to overwrite subsequent edits or symlinks (313.001963ms)
+✔ an incompatible runner cannot claim the system chooser (46.143769ms)
+✔ private bus activation starts a picker only, honours cancellation and forwards failure to KDE (619.119634ms)
+ℹ tests 9
+ℹ suites 0
+ℹ pass 9
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1377.12596

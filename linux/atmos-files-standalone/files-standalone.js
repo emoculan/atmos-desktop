@@ -96,24 +96,50 @@ const _page = gated(ipcMain, _roles);
 const _catalog = createAppCatalog();
 
 let _win = null;
+let picker = null;
+let pickerStart = null;
+let idleTimer;
+const pickerDir = path.join(process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid()}`, 'atmos-files');
+
+function pickerControl() {
+  fs.mkdirSync(pickerDir, { recursive: true, mode: 0o700 });
+  const dir = fs.lstatSync(pickerDir);
+  if (!dir.isDirectory() || dir.uid !== process.getuid() || (dir.mode & 0o077)) return null;
+  return path.join(pickerDir, 'control.sock');
+}
+
+function quitWhenIdle() {
+  clearTimeout(idleTimer);
+  if (_win || picker) return;
+  // The last window closes before the socket sends its answer or opens the next queued request.
+  idleTimer = setTimeout(() => { if (!_win && !picker) app.quit(); }, 10000);
+}
 
 const _panelWindowsShim = {
   open(id) {
-    if (id === 'files' && _win && !_win.isDestroyed()) {
-      if (_win.isMinimized()) _win.restore();
-      _win.show();
-      _win.focus();
+    if (id === _filesMain.PICK_WINDOW) {
+      if (!picker) _createFilesWindow(true);
       return true;
     }
-    return false;
+    if (id !== 'files') return false;
+    if (!_win) _createFilesWindow(false);
+    if (_win.isMinimized()) _win.restore();
+    _win.show();
+    _win.focus();
+    return true;
   },
-  isOpen(id) { return id === 'files' && !!_win && !_win.isDestroyed(); },
-  pageOf() { return null; },
-  close() {},
-  quit() {},
-  fullscreen(_contents, on) {
-    if (!_win || _win.isDestroyed()) return false;
-    _win.setFullScreen(on === true);
+  isOpen(id) { return !!this.pageOf(id); },
+  pageOf(id) {
+    const win = id === _filesMain.PICK_WINDOW ? picker : id === 'files' ? _win : null;
+    return win && !win.isDestroyed() ? { contents: win.webContents } : null;
+  },
+  close(id) {
+    if (id === _filesMain.PICK_WINDOW && picker && !picker.isDestroyed()) picker.destroy();
+  },
+  fullscreen(contents, on) {
+    const win = BrowserWindow.fromWebContents(contents);
+    if (!win || win.isDestroyed()) return false;
+    win.setFullScreen(on === true);
     return on === true;
   },
 };
@@ -126,7 +152,8 @@ const _filesMain = createFilesMain({
   page: _page,
   roles: _roles,
   ROLE,
-  controlPath: () => null,
+  controlPath: pickerControl,
+  systemChooser,
   appEnv: _appEnv,
   panelWindows: () => _panelWindowsShim,
   appCatalog: () => _catalog,
@@ -165,8 +192,7 @@ function handleTargets(parsed) {
 }
 
 app.on('second-instance', (_event, argv, _cwd, additionalData) => {
-  const parsed = parseTargets(Array.isArray(additionalData?.argv) ? additionalData.argv : argv);
-  handleTargets(parsed);
+  launch(Array.isArray(additionalData?.argv) ? additionalData.argv : argv);
 });
 
 const ATMOS_DARK_LOOK = {
@@ -194,9 +220,22 @@ const ATMOS_DARK_LOOK = {
 
 const FILES_ICON_DATA = `data:image/svg+xml;base64,${Buffer.from(FILES_ICON, 'utf8').toString('base64')}`;
 
+const chooserHelper = path.join(DATA_ROOT, 'atmos-files', 'chooser.py');
+const hasChooser = (process.env.XDG_CURRENT_DESKTOP || '').toUpperCase().split(':').includes('KDE') && fs.existsSync(chooserHelper);
+function systemChooser(on) {
+  if (!hasChooser) throw Object.assign(new Error('Unavailable'), { code: 'EACCES' });
+  const action = on === null ? 'status' : on ? 'on' : 'off';
+  return new Promise((resolve, reject) => {
+    execFile('/usr/bin/python3', ['-I', chooserHelper, action], { timeout: 5000 }, (error, stdout) => {
+      if (error) reject(error);
+      else resolve(stdout.trim().split('\n')[0] === 'on');
+    });
+  });
+}
+
 _page.handle('shell:state', [ROLE.panel], () => ATMOS_DARK_LOOK);
-_page.handle('panel-window:info', [ROLE.panel], () => ({
-  id: 'files',
+_page.handle('panel-window:info', [ROLE.panel], event => ({
+  id: event.sender === picker?.webContents ? _filesMain.PICK_WINDOW : 'files',
   label: 'Atmos Files',
   icon: FILES_ICON_DATA,
   bootKeys: [],
@@ -205,31 +244,32 @@ _page.handle('panel-window:snap-layouts', [ROLE.panel], () => false);
 _page.on('shell:shortcut', [ROLE.panel], () => {});
 _page.handle('app:version', [ROLE.panel], () => app.getVersion());
 
-_page.handle('panel-window:control', [ROLE.panel], (_event, action) => {
-  if (!_win || _win.isDestroyed()) return false;
+_page.handle('panel-window:control', [ROLE.panel], (event, action) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win || win.isDestroyed()) return false;
   switch (action) {
     case 'minimise':
-      _win.minimize();
+      win.minimize();
       return true;
     case 'maximise':
-      if (_win.isMaximized()) _win.unmaximize();
-      else _win.maximize();
+      if (win.isMaximized()) win.unmaximize();
+      else win.maximize();
       return true;
     case 'fullscreen':
-      _win.setFullScreen(true);
-      _win.webContents.send('panel-window:chrome', { mode: 'fullscreen' });
+      win.setFullScreen(true);
+      win.webContents.send('panel-window:chrome', { mode: 'fullscreen' });
       return true;
     case 'borderless':
-      _win.maximize();
-      _win.webContents.send('panel-window:chrome', { mode: 'borderless' });
+      win.maximize();
+      win.webContents.send('panel-window:chrome', { mode: 'borderless' });
       return true;
     case 'window':
-      if (_win.isFullScreen()) _win.setFullScreen(false);
-      else if (_win.isMaximized()) _win.unmaximize();
-      _win.webContents.send('panel-window:chrome', { mode: 'window' });
+      if (win.isFullScreen()) win.setFullScreen(false);
+      else if (win.isMaximized()) win.unmaximize();
+      win.webContents.send('panel-window:chrome', { mode: 'window' });
       return true;
     case 'close':
-      _win.close();
+      win.close();
       return true;
     default:
       return false;
@@ -315,11 +355,12 @@ function _saveWindowState(win) {
   } catch { /* ignore */ }
 }
 
-function _createFilesWindow() {
-  const saved = _loadWindowState();
+function _createFilesWindow(pick, initial = null) {
+  clearTimeout(idleTimer);
+  const saved = pick ? {} : _loadWindowState();
   const win = new BrowserWindow({
-    width: 1340,
-    height: 820,
+    width: pick ? 980 : 1340,
+    height: pick ? 660 : 820,
     ...saved.bounds,
     minWidth: 780,
     minHeight: 500,
@@ -333,22 +374,30 @@ function _createFilesWindow() {
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
+      additionalArguments: !pick && hasChooser ? ['--system-file-chooser'] : [],
       preload: path.join(__dirname, 'preload.js'),
     },
   });
-  _win = win;
+  if (pick) picker = win;
+  else _win = win;
+  win.once('closed', () => {
+    if (pick) picker = null;
+    else _win = null;
+  });
+  win.webContents.once('render-process-gone', () => { if (!win.isDestroyed()) win.destroy(); });
   _roles.assign(win.webContents, { role: ROLE.panel, extensions: [], panel: 'files' });
 
   if (saved.isMaximized) win.maximize();
 
   let saveTimer = null;
   const scheduleSave = () => {
+    if (pick) return;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => _saveWindowState(win), 250);
   };
   win.on('resize', scheduleSave);
   win.on('move', scheduleSave);
-  win.on('close', () => _saveWindowState(win));
+  if (!pick) win.on('close', () => _saveWindowState(win));
 
   const syncSquare = () => {
     if (win.isDestroyed()) return;
@@ -367,13 +416,26 @@ function _createFilesWindow() {
     if (details?.level === 'error') console.error('[atmos-files-renderer]', details.message);
   });
 
-  const initial = parseTargets(process.argv);
   win.webContents.once('did-finish-load', () => {
     syncSquare();
-    if (initial.targets.length) handleTargets(initial);
+    if (initial?.targets.length) handleTargets(initial);
   });
 
-  void win.loadURL('atmos-app://local/panel.html?panel=files');
+  const id = pick ? _filesMain.PICK_WINDOW : 'files';
+  win.loadURL(`atmos-app://local/panel.html?panel=${id}`).catch(() => {
+    if (!win.isDestroyed()) win.destroy();
+  });
+}
+
+function launch(argv) {
+  if (argv.includes('--portal-picker')) {
+    quitWhenIdle();
+    pickerStart ??= _filesMain.startPicker().catch(() => { pickerStart = null; });
+    return;
+  }
+  const parsed = parseTargets(argv);
+  if (_win) handleTargets(parsed);
+  else _createFilesWindow(false, parsed);
 }
 
 if (hasLock) {
@@ -381,8 +443,9 @@ if (hasLock) {
     _registerAtmosAppProtocol();
     _filesMain.registerProtocol();
     _filesMain.start();
-    _createFilesWindow();
+    launch(process.argv);
   });
 }
 
-app.on('window-all-closed', () => app.quit());
+app.on('window-all-closed', () => pickerStart ? quitWhenIdle() : app.quit());
+app.on('before-quit', () => { if (pickerStart) void _filesMain.stopPicker(); });

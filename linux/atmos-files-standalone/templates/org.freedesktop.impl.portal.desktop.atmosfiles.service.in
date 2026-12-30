@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.freedesktop.impl.portal.desktop.atmosfiles
+Exec=/usr/bin/python3 -I "@DATA_DIR@/chooser.py" serve
+SystemdService=atmos-files-portal.service

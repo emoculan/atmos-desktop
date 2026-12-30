@@ -1,0 +1,19 @@
+[Unit]
+Description=Atmos Files chooser portal
+PartOf=graphical-session.target
+
+[Service]
+Type=dbus
+BusName=org.freedesktop.impl.portal.desktop.atmosfiles
+ExecStart=/usr/bin/python3 -I "@DATA_DIR@/chooser.py" service
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX
+ReadWritePaths=%t
+UMask=0077

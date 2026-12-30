@@ -1,0 +1,7 @@
+PASS: installed application overlay and helper files match checkout, original release retained
+candidate ok: 2.0.28+files.1
+PASS: only FileChooser differs from KDE defaults; status on
+PASS: atmos-files-portal.service loaded with successful startup
+PASS: atmos-files-picker.service loaded with successful startup
+PASS: fresh XDG portal using installed preferences and descriptor: XDP: Using atmosfiles.portal for org.freedesktop.impl.portal.FileChooser (interface specific config)
+Existing desktop portal instance: old KDE routing until next login; no active user sessions terminated.

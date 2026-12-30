@@ -32,7 +32,7 @@ const { CLEAN_PACKAGES } = require('./files-clean.cjs');
 const { openTerminal } = require('./files-terminal.cjs');
 const { pathOfUri } = require('./files-places.cjs');
 
-function createFilesMain({ electron, page: _page, roles: _roles, ROLE, appEnv, panelWindows, appCatalog, launchApp, setWallpaper, runInTerminal, terminalIn = () => false, controlPath }) {
+function createFilesMain({ electron, page: _page, roles: _roles, ROLE, appEnv, panelWindows, appCatalog, launchApp, setWallpaper, runInTerminal, terminalIn = () => false, controlPath, systemChooser }) {
   const { app, BrowserWindow, clipboard, ClipboardItem, nativeImage, protocol, shell, utilityProcess, webContents } = electron;
   let _filesHost = null;
   let _filesPrefsStore = null;
@@ -105,6 +105,12 @@ function createFilesMain({ electron, page: _page, roles: _roles, ROLE, appEnv, p
   const _filesTab = tab => (typeof tab === 'string' && /^[a-z0-9-]{1,32}$/.test(tab) ? tab : null);
   const _filesRequest = id => (Number.isSafeInteger(id) && id > 0 ? id : null);
 
+  if (systemChooser) _filesHandle('files:system-chooser', (owner, on) => {
+    if (panelWindows()?.pageOf('files')?.contents.id !== owner.key || ![null, true, false].includes(on)) {
+      throw Object.assign(new Error('Not the file manager'), { code: 'EACCES' });
+    }
+    return systemChooser(on);
+  });
   _filesHandle('files:places', () => _files().places());
   // Removable drives (files-removable.cjs): USB sticks mounted as they're plugged in (udisks2, as you), Files'
   // windows told to read their places again when one comes, goes, is ejected, or anything is mounted or

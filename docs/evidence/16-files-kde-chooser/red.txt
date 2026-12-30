@@ -1,0 +1,89 @@
+✖ install is opt-in; enabling only replaces KDE FileChooser and disabling restores exact user bytes (23.610831ms)
+✖ inherits generic preferences without changing them; refuses to overwrite subsequent edits or symlinks (15.988426ms)
+✖ an incompatible runner cannot claim the system chooser (20.932395ms)
+✖ private bus activation starts a picker only, honours cancellation and forwards failure to KDE (21.344608ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 0
+ℹ fail 4
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 177.071121
+
+✖ failing tests:
+
+test at linux/tests/atmos-files-chooser.test.cjs:33:1
+✖ install is opt-in; enabling only replaces KDE FileChooser and disabling restores exact user bytes (23.610831ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /off/. Input:
+
+  ''
+
+      at TestContext.<anonymous> (./linux/tests/atmos-files-chooser.test.cjs:36:10)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.start (node:internal/test_runner/test:1307:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '',
+    expected: /off/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at linux/tests/atmos-files-chooser.test.cjs:53:1
+✖ inherits generic preferences without changing them; refuses to overwrite subsequent edits or symlinks (15.988426ms)
+  Error: ENOENT: no such file or directory, open '/tmp/af pick-24X4qt/config/xdg-desktop-portal/kde-portals.conf'
+      at Object.readFileSync (node:fs:627:20)
+      at TestContext.<anonymous> (./linux/tests/atmos-files-chooser.test.cjs:59:19)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+    errno: -2,
+    code: 'ENOENT',
+    syscall: 'open',
+    path: '/tmp/af pick-24X4qt/config/xdg-desktop-portal/kde-portals.conf'
+  }
+
+test at linux/tests/atmos-files-chooser.test.cjs:72:1
+✖ an incompatible runner cannot claim the system chooser (20.932395ms)
+  AssertionError [ERR_ASSERTION]: Expected "actual" to be strictly unequal to: 0
+      at TestContext.<anonymous> (./linux/tests/atmos-files-chooser.test.cjs:75:10)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 0,
+    operator: 'notStrictEqual',
+    diff: 'simple'
+  }
+
+test at linux/tests/atmos-files-chooser.test.cjs:103:1
+✖ private bus activation starts a picker only, honours cancellation and forwards failure to KDE (21.344608ms)
+  AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:
+
+    assert.ok(fs.existsSync(conf))
+
+      at TestContext.<anonymous> (./linux/tests/atmos-files-chooser.test.cjs:108:10)
+      at Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+      at Test.run (node:internal/test_runner/test:1447:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+      at Test.postRun (node:internal/test_runner/test:1587:19)
+      at Test.run (node:internal/test_runner/test:1512:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:1019:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }

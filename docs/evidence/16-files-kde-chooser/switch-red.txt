@@ -1,0 +1,32 @@
+[files] a open picker asked
+PASS filtered multi-file attachment
+[files] a open picker asked
+[files] a save picker asked
+[files] a open picker asked
+[files] a open picker asked
+PASS folder, save as, cancel, window close
+[atmos-files-renderer] Uncaught Error: missing or enabled chooser switch
+SMOKE: Script failed to execute, this normally means an error was thrown. Check the renderer console for the error.
+Traceback (most recent call last):
+  File "./linux/tests/atmos-files-chooser-smoke.py", line 129, in <module>
+    exercise(Path.home())
+    ~~~~~~~~^^^^^^^^^^^^^
+  File "./linux/tests/atmos-files-chooser-smoke.py", line 94, in exercise
+    wait_for(prefs.is_file, app)
+    ~~~~~~~~^^^^^^^^^^^^^^^^^^^^
+  File "./linux/tests/atmos-files-chooser-smoke.py", line 55, in wait_for
+    raise TimeoutError('not ready')
+TimeoutError: not ready
+Traceback (most recent call last):
+  File "./linux/tests/atmos-files-chooser-smoke.py", line 131, in <module>
+    main(Path(sys.argv[1]).resolve(strict=True))
+    ~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "./linux/tests/atmos-files-chooser-smoke.py", line 122, in main
+    subprocess.run(['dbus-run-session', f'--config-file={bus}', '--', 'python3', '-I', __file__, '--exercise'],
+    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                   env=env, check=True, timeout=90)
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/subprocess.py", line 578, in run
+    raise CalledProcessError(retcode, process.args,
+                             output=stdout, stderr=stderr)
+subprocess.CalledProcessError: Command '['dbus-run-session', '--config-file=/tmp/af-smoke/bus.conf', '--', 'python3', '-I', './linux/tests/atmos-files-chooser-smoke.py', '--exercise']' returned non-zero exit status 1.
